@@ -3,7 +3,7 @@
   position: fixed;
   right: 28px;
   bottom: 30px;
-  z-index: 3200;
+  z-index: 1900;
   width: 60px;
   height: 60px;
   border: none;
@@ -117,7 +117,7 @@
 .ai-root {
   position: fixed;
   inset: 0;
-  z-index: 3300;
+  z-index: 1950;
 }
 
 .ai-backdrop {
@@ -805,6 +805,11 @@
 .ai-panel-enter-from,
 .ai-panel-leave-to {
   opacity: 0;
+}
+
+/* 抽屉/弹窗打开时隐藏悬浮球，避免压住表单与遮罩 */
+body.el-popup-parent--hidden .ai-orb {
+  display: none;
 }
 
 @media (max-width: 700px) {
