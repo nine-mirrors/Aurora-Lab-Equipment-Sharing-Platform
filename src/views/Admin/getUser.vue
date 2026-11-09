@@ -280,7 +280,7 @@ onMounted(() => {
 
       <template v-else-if="paged.length">
         <el-table :data="paged">
-          <el-table-column label="用户" min-width="190">
+          <el-table-column label="用户" min-width="172">
             <template #default="{ row }">
               <div class="user-cell">
                 <el-avatar :size="34" class="user-avatar" :src="row.avatar || undefined">
@@ -294,7 +294,7 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="角色" width="110">
+          <el-table-column label="角色" width="88">
             <template #default="{ row }">
               <span class="role-tag" :class="row.role">
                 {{ roleText(row.role) }}
@@ -302,35 +302,35 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="邮箱" min-width="190">
+          <el-table-column label="邮箱" min-width="144" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="muted">{{ row.email || '未绑定' }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="手机号" width="140">
+          <el-table-column label="手机号" width="124">
             <template #default="{ row }">
               <span class="muted">{{ row.phone || '未填写' }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="账号状态" min-width="150">
+          <el-table-column label="账号状态" min-width="122">
             <template #default="{ row }">
               <div class="status-cell">
                 <span v-if="row.blacklisted" class="blacklist-tag" :title="row.blacklist_reason">
                   <i></i>已拉黑
                 </span>
                 <span v-else class="normal-tag">正常</span>
-                <small v-if="row.blacklisted && row.blacklist_reason">{{ row.blacklist_reason }}</small>
+                <small v-if="row.blacklisted && row.blacklist_reason" :title="row.blacklist_reason">{{ row.blacklist_reason }}</small>
               </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="注册时间" width="130">
+          <el-table-column label="注册时间" width="102">
             <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
           </el-table-column>
 
-          <el-table-column label="操作" width="190" align="right">
+          <el-table-column label="操作" width="144" align="right">
             <template #default="{ row }">
               <div v-if="row.role !== 'admin'" class="row-actions">
                 <el-button
@@ -541,7 +541,7 @@ onMounted(() => {
 }
 
 .status-cell small {
-  max-width: 160px;
+  max-width: 100%;
   font-size: 9.5px;
   color: var(--text-3);
   white-space: nowrap;

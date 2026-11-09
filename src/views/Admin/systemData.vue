@@ -244,12 +244,12 @@ onMounted(() => {
 
       <template v-else-if="logs.length">
         <el-table :data="logs">
-          <el-table-column label="操作" width="130">
+          <el-table-column label="操作" width="118">
             <template #default="{ row }">
               <span class="action-tag">{{ actionLabel(row.action) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作人" width="120">
+          <el-table-column label="操作人" width="104">
             <template #default="{ row }">
               <div class="actor-cell">
                 <span class="actor-initial">{{ (row.actor_name || '?').slice(0, 1) }}</span>
@@ -257,18 +257,18 @@ onMounted(() => {
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="target_name" label="操作对象" min-width="190" show-overflow-tooltip />
-          <el-table-column label="详情" min-width="220" show-overflow-tooltip>
+          <el-table-column prop="target_name" label="操作对象" min-width="164" show-overflow-tooltip />
+          <el-table-column label="详情" min-width="188" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="muted">{{ row.detail || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="ip" label="IP" width="130">
+          <el-table-column prop="ip" label="IP" width="120">
             <template #default="{ row }">
               <span class="muted mono">{{ row.ip || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="时间" width="150">
+          <el-table-column label="时间" width="138">
             <template #default="{ row }">
               <span class="muted mono">{{ formatTime(row.created_at) }}</span>
             </template>

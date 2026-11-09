@@ -400,7 +400,7 @@ onMounted(async () => {
       <template v-else-if="devices.length">
         <el-table :data="devices" @selection-change="handleSelectionChange">
           <el-table-column type="selection" width="44" />
-          <el-table-column label="设备名称" min-width="190">
+          <el-table-column label="设备名称" min-width="166">
             <template #default="{ row }">
               <div class="device-cell">
                 <span class="device-initial">{{ (row.category || '设').slice(0, 1) }}</span>
@@ -412,9 +412,9 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column prop="category" label="分类" width="140" />
+          <el-table-column prop="category" label="分类" width="92" />
 
-          <el-table-column label="库存" width="170">
+          <el-table-column label="库存" width="132">
             <template #default="{ row }">
               <div class="stock-cell">
                 <span class="stock-text"><b>{{ row.available_qty }}</b> / {{ row.total_qty }} 台</span>
@@ -423,7 +423,7 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="110">
+          <el-table-column label="状态" width="80">
             <template #default="{ row }">
               <span class="state-tag" :class="Number(row.is_active) ? 'on' : 'off'">
                 {{ Number(row.is_active) ? '在库' : '已下架' }}
@@ -431,7 +431,7 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="维护" width="100">
+          <el-table-column label="维护" width="82">
             <template #default="{ row }">
               <span class="state-tag" :class="maintenanceTone(row)">
                 {{ maintenanceText(row) }}
@@ -439,13 +439,13 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="用途说明" min-width="200" show-overflow-tooltip>
+          <el-table-column label="用途说明" min-width="112" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="muted">{{ row.description || '暂无描述' }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="230" align="right">
+          <el-table-column label="操作" width="196" align="right">
             <template #default="{ row }">
               <el-button size="small" type="primary" plain @click="openEdit(row)">编辑</el-button>
               <el-button

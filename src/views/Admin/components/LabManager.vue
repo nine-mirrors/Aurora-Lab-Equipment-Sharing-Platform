@@ -186,22 +186,22 @@ onMounted(load)
     />
 
     <el-table v-else-if="list.length" :data="list">
-      <el-table-column prop="name" label="实验室" min-width="170" />
-      <el-table-column label="位置" width="150">
+      <el-table-column prop="name" label="实验室" min-width="150" />
+      <el-table-column label="位置" width="120">
         <template #default="{ row }">{{ row.building }} {{ row.room }}</template>
       </el-table-column>
-      <el-table-column prop="department_name" label="院系" width="140" />
-      <el-table-column prop="manager" label="负责人" width="110" />
-      <el-table-column prop="capacity" label="容量" width="80" />
-      <el-table-column label="状态" width="90">
+      <el-table-column prop="department_name" label="院系" width="110" />
+      <el-table-column prop="manager" label="负责人" width="88" />
+      <el-table-column prop="capacity" label="容量" width="70" />
+      <el-table-column label="状态" width="78">
         <template #default="{ row }">
           <el-tag :type="statusMap[row.status]?.tone || 'info'" size="small" effect="plain">
             {{ statusMap[row.status]?.text || '开放' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="open_hours" label="开放时间" width="140" />
-      <el-table-column label="操作" width="140" align="right">
+      <el-table-column prop="open_hours" label="开放时间" width="120" />
+      <el-table-column label="操作" width="132" align="right">
         <template #default="{ row }">
           <el-button size="small" type="primary" plain @click="openEdit(row)">编辑</el-button>
           <el-button size="small" type="danger" plain @click="remove(row)">删除</el-button>

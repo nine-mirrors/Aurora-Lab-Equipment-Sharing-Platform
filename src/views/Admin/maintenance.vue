@@ -308,7 +308,7 @@ onMounted(loadData)
 
       <template v-else-if="list.length">
         <el-table :data="list">
-          <el-table-column label="设备" min-width="190">
+          <el-table-column label="设备" min-width="168">
             <template #default="{ row }">
               <div class="device-cell">
                 <span class="device-initial">{{ (row.category || '设').slice(0, 1) }}</span>
@@ -320,43 +320,43 @@ onMounted(loadData)
             </template>
           </el-table-column>
 
-          <el-table-column label="报修人" width="120">
+          <el-table-column label="报修人" width="92">
             <template #default="{ row }">
               <span class="muted">{{ row.user_name || '-' }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="故障类型" min-width="170">
+          <el-table-column label="故障类型" min-width="140">
             <template #default="{ row }">
               <div class="reason-cell">
                 <strong>{{ row.reason }}</strong>
-                <span v-if="row.detail">{{ row.detail }}</span>
+                <span v-if="row.detail" :title="row.detail">{{ row.detail }}</span>
               </div>
             </template>
           </el-table-column>
 
-          <el-table-column label="提交时间" width="150">
+          <el-table-column label="提交时间" width="122">
             <template #default="{ row }">
               <span class="muted time">{{ formatTime(row.created_at) }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="110">
+          <el-table-column label="状态" width="88">
             <template #default="{ row }">
               <StatusPill :status="row.status" :label="statusLabels[row.status]" size="sm" />
             </template>
           </el-table-column>
 
-          <el-table-column label="处理记录" min-width="170">
+          <el-table-column label="处理记录" min-width="137">
             <template #default="{ row }">
-              <span class="muted note">
+              <span class="muted note" :title="row.note || undefined">
                 {{ row.note || '—' }}
                 <template v-if="row.handler_name">（{{ row.handler_name }}）</template>
               </span>
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="180" align="right">
+          <el-table-column label="操作" width="156" align="right">
             <template #default="{ row }">
               <template v-if="row.status === 'pending'">
                 <el-button

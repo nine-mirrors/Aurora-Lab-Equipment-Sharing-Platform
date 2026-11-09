@@ -171,16 +171,16 @@ onMounted(load)
     />
 
     <el-table v-else-if="list.length" :data="list">
-      <el-table-column prop="title" label="标题" min-width="180" />
-      <el-table-column label="级别" width="90">
+      <el-table-column prop="title" label="标题" min-width="160" />
+      <el-table-column label="级别" width="76">
         <template #default="{ row }">
           <el-tag :type="levelMap[row.level]?.tone || 'info'" size="small" effect="plain">
             {{ levelMap[row.level]?.text || '通知' }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="content" label="内容" min-width="260" show-overflow-tooltip />
-      <el-table-column label="状态" width="90">
+      <el-table-column prop="content" label="内容" min-width="220" show-overflow-tooltip />
+      <el-table-column label="状态" width="76">
         <template #default="{ row }">
           <el-switch
             :model-value="Boolean(Number(row.is_active))"
@@ -188,10 +188,10 @@ onMounted(load)
           />
         </template>
       </el-table-column>
-      <el-table-column label="发布时间" width="170">
+      <el-table-column label="发布时间" width="176">
         <template #default="{ row }">{{ formatTime(row.published_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="140" align="right">
+      <el-table-column label="操作" width="132" align="right">
         <template #default="{ row }">
           <el-button size="small" type="primary" plain @click="openEdit(row)">编辑</el-button>
           <el-button size="small" type="danger" plain @click="remove(row)">删除</el-button>

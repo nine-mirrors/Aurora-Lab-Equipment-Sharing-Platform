@@ -531,7 +531,7 @@ onMounted(loadAll)
         <el-table :data="paged" @cell-click="handleCellClick" @selection-change="handleSelectionChange">
           <el-table-column v-if="activeTab === 'pending'" type="selection" width="44" />
 
-          <el-table-column label="设备" min-width="180">
+          <el-table-column label="设备" min-width="172">
             <template #default="{ row }">
               <div class="device-cell">
                 <span class="device-initial">{{ (row.category || '设').slice(0, 1) }}</span>
@@ -543,7 +543,7 @@ onMounted(loadAll)
             </template>
           </el-table-column>
 
-          <el-table-column label="申请人" width="130">
+          <el-table-column label="申请人" width="100">
             <template #default="{ row }">
               <div class="user-cell">
                 <span class="mini-avatar">{{ (row.user_name || '?').slice(0, 1) }}</span>
@@ -552,7 +552,7 @@ onMounted(loadAll)
             </template>
           </el-table-column>
 
-          <el-table-column label="借用时间" min-width="210">
+          <el-table-column label="借用时间" min-width="172">
             <template #default="{ row }">
               <div class="time-cell">
                 <span class="time-text">{{ row.borrow_start }} → {{ row.borrow_end }}</span>
@@ -563,19 +563,19 @@ onMounted(loadAll)
             </template>
           </el-table-column>
 
-          <el-table-column label="申请时间" width="115">
+          <el-table-column label="申请时间" width="112">
             <template #default="{ row }">
               <span class="muted">{{ row.created_at ? new Date(row.created_at).toLocaleDateString('zh-CN') : '—' }}</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="状态" width="110">
+          <el-table-column label="状态" width="90">
             <template #default="{ row }">
               <StatusPill :status="rowStatus(row)" size="sm" />
             </template>
           </el-table-column>
 
-          <el-table-column label="操作" width="260" align="right">
+          <el-table-column label="操作" width="204" align="right">
             <template #default="{ row }">
               <template v-if="activeTab === 'extension-pending'">
                 <el-button
