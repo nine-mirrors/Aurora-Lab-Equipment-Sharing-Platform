@@ -94,6 +94,19 @@
   color: var(--text-3);
 }
 
+.device-cell .ai-flag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 9px;
+  font-style: normal;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
 .stock-cell {
   display: flex;
   align-items: center;

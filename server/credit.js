@@ -66,9 +66,17 @@ export function settleOverdueCredit(db = getDB()) {
 
   db.bookings.forEach(booking => {
     if (!['approved', 'returning'].includes(booking.status)) return
-    if (!booking.borrow_end || booking.borrow_end >= today) return
+    if (!booking.borrow_end) return
 
-    const overdueDays = diffDays(booking.borrow_end, today)
+    // 归还中按学生实际发起归还的日期结算，避免截止前提交、截止后审批被误扣
+    let settleAt = today
+    if (booking.status === 'returning' && booking.return_requested_at) {
+      const requested = new Date(booking.return_requested_at)
+      if (!Number.isNaN(requested.getTime())) settleAt = dateKey(requested)
+    }
+    if (booking.borrow_end >= settleAt) return
+
+    const overdueDays = diffDays(booking.borrow_end, settleAt)
     const chargedDays = Number(booking.overdue_charged_days || 0)
     if (overdueDays <= chargedDays) return
 

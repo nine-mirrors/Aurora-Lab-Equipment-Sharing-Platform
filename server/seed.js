@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { hashPassword } from './auth.js'
 import { DB_FILE, setDB, resetCache } from './db.js'
+import { categoryImage } from './device-images.js'
 import {
   CATEGORIES,
   DEPARTMENTS,
@@ -124,7 +125,7 @@ export function buildSeedData() {
     description,
     location,
     lab_id: labMap.get(location)?.id || null,
-    image: '',
+    image: categoryImage(category),
     total_qty: total,
     available_qty: total,
     is_active: 1,

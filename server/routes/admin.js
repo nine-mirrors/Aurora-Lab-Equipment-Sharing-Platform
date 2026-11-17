@@ -1,9 +1,15 @@
 import { Router } from 'express'
 import { getDB, saveDB } from '../db.js'
-import { requireAuth, publicUser } from '../auth.js'
+import { requireAuth, publicUser, bumpTokenVersion, maskName } from '../auth.js'
 import { notify, audit } from '../notify.js'
 import { rewardOnTimeReturn, settleOverdueCredit } from '../credit.js'
 import { getBoolSetting } from '../settings.js'
+import {
+  checkBookingAvailability,
+  currentStock,
+  dateKey,
+  syncDeviceStock
+} from '../services/booking-service.js'
 
 const router = Router()
 
@@ -42,7 +48,8 @@ function extensionConflictDate(db, booking, newEnd) {
       item =>
         item.id !== booking.id &&
         item.device_id === booking.device_id &&
-        ['approved', 'returning'].includes(item.status) &&
+        // pending 提交即占用，续借审核也必须把待审批申请计入冲突
+        ['pending', 'approved', 'returning'].includes(item.status) &&
         item.borrow_start <= key &&
         item.borrow_end >= key
     ).length
@@ -101,11 +108,21 @@ router.patch('/admin/bookings/:id/audit', requireAuth(['admin']), (req, res) => 
     ) {
       return fail(res, '该设备正在维护中，暂时不能通过新的借用申请')
     }
-    if (Number(device.available_qty) <= 0) {
-      return fail(res, '该设备已无可借库存，请先补充库存')
+    const conflictDate = checkBookingAvailability(
+      db,
+      device,
+      booking.borrow_start,
+      booking.borrow_end,
+      booking.id
+    )
+    if (conflictDate) {
+      return fail(res, `${conflictDate} 该设备当日可借量不足，无法通过申请`, 409)
+    }
+    // pending 提交时已占用库存，审批通过不重复扣减；校验时排除本申请自身
+    if (booking.borrow_start <= dateKey() && currentStock(device, db, dateKey(), booking.id) <= 0) {
+      return fail(res, '该设备当前没有可借库存，暂时无法通过申请', 409)
     }
 
-    device.available_qty = Number(device.available_qty) - 1
     booking.status = 'approved'
     booking.approved_at = new Date().toISOString()
     booking.reason = ''
@@ -123,6 +140,7 @@ router.patch('/admin/bookings/:id/audit', requireAuth(['admin']), (req, res) => 
       targetName: `#${booking.id} ${booking.device_name}`,
       detail: `通过 ${booking.user_name} 的借用申请`
     })
+    syncDeviceStock(db)
     saveDB()
 
     return ok(res, booking, '申请已通过，取件码已生成')
@@ -132,6 +150,8 @@ router.patch('/admin/bookings/:id/audit', requireAuth(['admin']), (req, res) => 
     booking.status = 'rejected'
     booking.reason = reason || '审核未通过'
     booking.rejected_at = new Date().toISOString()
+    // 驳回后释放提交时占用的库存
+    syncDeviceStock(db)
     notify(booking.user_id, {
       type: 'warn',
       title: '借用申请未通过',
@@ -175,13 +195,8 @@ router.patch('/admin/bookings/:id/return-audit', requireAuth(['admin']), (req, r
 
     const reward = rewardOnTimeReturn(db, booking)
 
-    const device = db.devices.find(item => item.id === booking.device_id)
-    if (device) {
-      device.available_qty = Math.min(
-        Number(device.total_qty),
-        Number(device.available_qty) + 1
-      )
-    }
+    // 归还后按借期占用情况重算在库数量，不再手工 ±1
+    syncDeviceStock(db)
 
     notify(booking.user_id, {
       type: 'success',
@@ -294,14 +309,17 @@ router.patch('/admin/bookings/:id/extension', requireAuth(['admin']), (req, res)
 
 router.get('/admin/users/stats', requireAuth(['admin']), (req, res) => {
   const db = getDB()
-  const total = db.users.length
-  const bound = db.users.filter(item => item.email).length
+  // 与用户列表保持一致：已注销账号仍保留在列表与统计中，便于对照归档记录
+  const users = db.users
+  const total = users.length
+  const bound = users.filter(item => item.email).length
 
   ok(res, {
     total,
-    students: db.users.filter(item => item.role === 'student').length,
-    admins: db.users.filter(item => item.role === 'admin').length,
-    blacklisted: db.users.filter(item => item.blacklisted).length,
+    deleted: users.filter(item => item.deleted_at).length,
+    students: users.filter(item => item.role === 'student').length,
+    admins: users.filter(item => item.role === 'admin').length,
+    blacklisted: users.filter(item => item.blacklisted).length,
     health: total ? Math.round((bound / total) * 100) : 0
   })
 })
@@ -407,6 +425,7 @@ router.patch('/admin/users/:id/blacklist', requireAuth(['admin']), (req, res) =>
   const target = db.users.find(item => item.id === Number(req.params.id))
   if (!target) return fail(res, '用户不存在', 404)
   if (target.role === 'admin') return fail(res, '管理员账号不能被加入黑名单')
+  if (target.deleted_at) return fail(res, '该用户已注销，无法调整黑名单')
 
   const { action, reason } = req.body || {}
 
@@ -460,23 +479,35 @@ router.delete('/admin/users/:id', requireAuth(['admin']), (req, res) => {
   const target = db.users.find(item => item.id === Number(req.params.id))
   if (!target) return fail(res, '用户不存在', 404)
   if (target.role === 'admin') return fail(res, '管理员账号不能注销')
+  if (target.deleted_at) return fail(res, '该用户已注销')
 
   const active = db.bookings.some(
     item =>
       item.user_id === target.id &&
-      ['approved', 'returning'].includes(item.status)
+      ['pending', 'approved', 'returning'].includes(item.status)
   )
-  if (active) return fail(res, '该用户还有未归还设备，无法注销')
+  if (active) return fail(res, '该用户还有未完成的申请，无法注销')
 
-  db.users = db.users.filter(item => item.id !== target.id)
-  db.bookings = db.bookings.filter(item => item.user_id !== target.id)
-  // 同步清理该用户的个人侧数据
+  // 软删除：保留用户及其申请/归档记录，仅标记注销并脱敏展示名
+  target.deleted_at = new Date().toISOString()
+  target.deleted_by = req.user.id
+  bumpTokenVersion(target)
+  const masked = maskName(target.name)
+  target.name = masked
+  // 历史申请、评价使用 user_name 快照，需要同步脱敏
+  db.bookings.forEach(item => {
+    if (item.user_id === target.id) item.user_name = maskName(item.user_name || masked)
+  })
+  db.audit_logs.forEach(item => {
+    if (item.actor_id === target.id) item.actor_name = maskName(item.actor_name || '')
+  })
+  // 只清理个人侧临时数据，借用与信用记录按归档保留
   db.notifications = (db.notifications || []).filter(item => item.user_id !== target.id)
   db.favorites = (db.favorites || []).filter(item => item.user_id !== target.id)
   db.push_subscriptions = (db.push_subscriptions || []).filter(item => item.user_id !== target.id)
   saveDB()
 
-  ok(res, null, '用户已注销')
+  ok(res, publicUser(target), '用户已注销，历史申请与归档记录已保留')
 })
 
 router.get('/admin/maintenance', requireAuth(['admin']), (req, res) => {

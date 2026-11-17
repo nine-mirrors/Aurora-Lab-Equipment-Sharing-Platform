@@ -3,10 +3,10 @@
 import { computed } from 'vue'
 import { ArrowRight, Box, Location, Star, StarFilled, Tools } from '@element-plus/icons-vue'
 import StatusPill from '@/components/common/StatusPill.vue'
+import DeviceThumb from '@/components/common/DeviceThumb.vue'
 import {
   actionText,
   canApply,
-  categoryInitial,
   devicePillStatus,
   isRepairing,
   stockPercent
@@ -60,19 +60,14 @@ const stockTone = computed(() => {
           background: `color-mix(in srgb, ${accent} 12%, transparent)`
         }"
       >
-        <img
-          v-if="device.image"
-          :src="device.image"
-          alt=""
-          class="device-thumb"
-          width="38"
-          height="38"
-          loading="lazy"
-          decoding="async"
-        />
-        <template v-else>{{ categoryInitial(device.category) }}</template>
+        <DeviceThumb :category="device.category" :image="device.image" />
       </span>
       <span class="device-category">{{ device.category }}</span>
+      <em
+        v-if="device.image"
+        class="ai-flag"
+        title="AI 生成示意图，非实拍"
+      >AI 图</em>
       <button
         type="button"
         class="fav-btn"
@@ -109,7 +104,7 @@ const stockTone = computed(() => {
           <i :style="stockStyle"></i>
         </div>
         <span class="stock-text">
-          可借 <b>{{ device.available_qty }}</b> / {{ device.total_qty }}
+          今日可借 <b>{{ device.available_qty }}</b> / {{ device.total_qty }}
         </span>
       </div>
 
@@ -195,6 +190,23 @@ const stockTone = computed(() => {
 
 .device-card.is-list .device-category {
   display: none;
+}
+
+.device-card.is-list .ai-flag {
+  display: none;
+}
+
+.ai-flag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-3);
+  font-size: 9px;
+  font-style: normal;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
 }
 
 .fav-btn {

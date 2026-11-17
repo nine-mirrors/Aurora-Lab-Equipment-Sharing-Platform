@@ -32,13 +32,13 @@ const routes = [
         path: 'homePage',
         name: 'student-home',
         component: () => import('../views/Home/StudentDashboard.vue'),
-        meta: { title: '数据看板' }
+        meta: { title: '数据看板', role: ['student'] }
       },
       {
         path: 'devices',
         name: 'device-hall',
         component: () => import('../views/Home/DeviceHall.vue'),
-        meta: { title: '设备大厅' }
+        meta: { title: '设备大厅', role: ['student'] }
       },
       {
         path: 'apply',
@@ -48,13 +48,13 @@ const routes = [
         path: 'applyRecord',
         name: 'apply-record',
         component: () => import('../views/User/applyRecord.vue'),
-        meta: { title: '我的申请' }
+        meta: { title: '我的申请', role: ['student'] }
       },
       {
         path: 'student/profile',
         name: 'student-profile',
         component: () => import('../views/User/studentProfile.vue'),
-        meta: { title: '个人中心' }
+        meta: { title: '个人中心', role: ['student'] }
       }
     ]
   },
@@ -180,7 +180,8 @@ router.beforeEach(to => {
   }
 
   if (to.meta?.role && !to.meta.role.includes(role)) {
-    return '/403'
+    // 角色不匹配时回到各自的首页，而不是把正常账号丢到 403 错误页
+    return role === 'admin' ? '/admin/dashboard' : '/homePage'
   }
 
   if (to.path === '/') {

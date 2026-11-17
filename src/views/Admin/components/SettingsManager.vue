@@ -24,9 +24,9 @@ const NUMBER_KEYS = [
 const NUMBER_RANGE = {
   max_borrow_days: { min: 1, max: 365 },
   max_active_bookings: { min: 1, max: 20 },
-  overdue_penalty: { min: 0, max: 100 },
-  max_renew_days: { min: 1, max: 180 },
-  booking_advance_days: { min: 1, max: 180 }
+  overdue_penalty: { min: -100, max: 0 },
+  max_renew_days: { min: 1, max: 365 },
+  booking_advance_days: { min: 0, max: 365 }
 }
 
 const loading = ref(true)
@@ -136,7 +136,6 @@ onMounted(load)
       <div v-for="row in list" :key="row.key" class="setting-item">
         <div class="setting-meta">
           <strong>{{ row.label }}</strong>
-          <code>{{ row.key }}</code>
           <small v-if="row.updated_by">
             最近修改：{{ row.updated_by }} · {{ new Date(row.updated_at).toLocaleString('zh-CN', { hour12: false }) }}
           </small>
@@ -230,12 +229,6 @@ onMounted(load)
 .setting-meta strong {
   font-size: 13px;
   color: var(--text-1);
-}
-
-.setting-meta code {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--text-3);
 }
 
 .setting-meta small {

@@ -1,6 +1,11 @@
 import { Router } from 'express'
 import { getDB } from '../db.js'
 import { requireAuth } from '../auth.js'
+import {
+  countCurrentOut,
+  currentStock,
+  dateKey
+} from '../services/booking-service.js'
 
 const router = Router()
 
@@ -26,17 +31,27 @@ router.get('/overview', requireAuth(), (req, res) => {
 
   const devices = db.devices.filter(item => Number(item.is_active))
   const totalQty = sum(devices, 'total_qty')
-  const availableQty = sum(devices, 'available_qty')
-  const borrowedQty = Math.max(0, totalQty - availableQty)
+  // 已占用包含 pending（提交即占用）、approved 与 returning
+  const borrowedQty = Math.min(
+    totalQty,
+    devices.reduce((total, item) => total + countCurrentOut(db, item.id, today), 0)
+  )
+  const availableQty = Math.max(0, totalQty - borrowedQty)
   const bookings = db.bookings
 
   const pending = bookings.filter(item => item.status === 'pending').length
-  const inUse = bookings.filter(item => item.status === 'approved').length
+  // 使用中统计借期已开始且尚未核验归还的申请，未来预约不算
+  const inUse = bookings.filter(
+    item =>
+      ['approved', 'returning'].includes(item.status) && item.borrow_start <= today
+  ).length
   const returning = bookings.filter(item => item.status === 'returning').length
   const overdue = bookings.filter(
-    item => item.status === 'approved' && item.borrow_end < today
+    item => ['approved', 'returning'].includes(item.status) && item.borrow_end < today
   ).length
-  const studentCount = db.users.filter(item => item.role === 'student').length
+  const studentCount = db.users.filter(
+    item => item.role === 'student' && !item.deleted_at
+  ).length
 
   const monthBookings = bookings.filter(
     item => dayKey(item.created_at).slice(0, 7) === month
@@ -65,7 +80,7 @@ router.get('/overview', requireAuth(), (req, res) => {
       pending: mine.filter(item => item.status === 'pending').length,
       active: mine.filter(item => ['approved', 'returning'].includes(item.status)).length,
       overdue: mine.filter(
-        item => item.status === 'approved' && item.borrow_end < today
+        item => ['approved', 'returning'].includes(item.status) && item.borrow_end < today
       ).length,
       returned: mine.filter(item => item.status === 'returned').length,
       month: mine.filter(item => dayKey(item.created_at).slice(0, 7) === month).length
@@ -106,13 +121,15 @@ router.get('/trend', requireAuth(), (req, res) => {
 })
 
 router.get('/categories', requireAuth(), (req, res) => {
-  const devices = getDB().devices.filter(item => Number(item.is_active))
+  const db = getDB()
+  const today = dateKey()
+  const devices = db.devices.filter(item => Number(item.is_active))
   const map = new Map()
 
   devices.forEach(item => {
     const current = map.get(item.category) || { name: item.category, total: 0, available: 0, count: 0 }
     current.total += Number(item.total_qty)
-    current.available += Number(item.available_qty)
+    current.available += currentStock(item, db, today)
     current.count += 1
     map.set(item.category, current)
   })
@@ -132,6 +149,7 @@ router.get('/categories', requireAuth(), (req, res) => {
 
 router.get('/utilization', requireAuth(), (req, res) => {
   const db = getDB()
+  const today = dateKey()
   const validStatus = ['returned', 'approved', 'returning']
 
   const borrowCountMap = new Map()
@@ -143,13 +161,13 @@ router.get('/utilization', requireAuth(), (req, res) => {
   const list = db.devices
     .filter(item => Number(item.is_active))
     .map(item => {
-      const borrowed = Math.max(0, Number(item.total_qty) - Number(item.available_qty))
+      const borrowed = countCurrentOut(db, item.id, today)
       return {
         id: item.id,
         name: item.name,
         category: item.category,
         total: Number(item.total_qty),
-        available: Number(item.available_qty),
+        available: currentStock(item, db, today),
         borrowed,
         borrowCount: borrowCountMap.get(item.id) || 0,
         rate: item.total_qty

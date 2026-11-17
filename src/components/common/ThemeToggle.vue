@@ -4,9 +4,7 @@ import { useUiStore } from '@/stores/Ui'
 const ui = useUiStore()
 
 function toggleTheme(event) {
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-  if (!document.startViewTransition || reduce) {
+  if (!document.startViewTransition) {
     ui.toggleTheme()
     return
   }

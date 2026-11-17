@@ -3,14 +3,17 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Aim, Camera, Key, Moon, Sunny, SwitchButton } from '@element-plus/icons-vue'
+import { Aim, Key, Moon, Sunny, SwitchButton } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { useUiStore } from '@/stores/Ui'
 import { useFavoriteStore } from '@/stores/Favorite'
 import { changePassword, deleteAccountSimple, updateUserInfo } from '@/api/user'
 import { getMyBookings } from '@/api/student/bookings'
+import { getPublicSettings } from '@/api/settings'
 import { compressImage } from '@/utils/image'
 import { formatDate } from '@/utils/date'
+import { useDismissibleNotice } from '@/composables/useDismissibleNotice'
+import ThemeToggle from '@/components/common/ThemeToggle.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -26,6 +29,12 @@ const uploading = ref(false)
 
 const notifyEnabled = ref(localStorage.getItem('lab_notify_enabled') !== '0')
 const bookings = ref([])
+const bookingsReady = ref(false)
+const rules = reactive({
+  max_borrow_days: 90,
+  booking_advance_days: 30,
+  max_active_bookings: 3
+})
 
 onMounted(async () => {
   try {
@@ -33,6 +42,18 @@ onMounted(async () => {
     bookings.value = res.data?.list || []
   } catch {
     bookings.value = []
+  }
+  bookingsReady.value = true
+
+  try {
+    const res = await getPublicSettings()
+    if (res.code === 200 && res.data) {
+      rules.max_borrow_days = Number(res.data.max_borrow_days) || 90
+      rules.booking_advance_days = Number(res.data.booking_advance_days) || 30
+      rules.max_active_bookings = Number(res.data.max_active_bookings) || 3
+    }
+  } catch {
+    // 读取失败时保留默认规则
   }
 })
 
@@ -119,6 +140,67 @@ const creditStats = computed(() => {
     score >= 90 ? '信用优秀' : score >= 80 ? '信用良好' : score >= 60 ? '信用正常' : '需要改善'
 
   return { overdue, rejected, returned, reviewed, score, label }
+})
+
+// 信用受限提示：与顶部提示条共用同一份关闭状态，信用分或逾期数变化后重新出现
+const restrictionKey = computed(() =>
+  userInfo.value.id ? `credit-restriction:${userInfo.value.id}` : ''
+)
+const restrictionFingerprint = computed(() =>
+  [
+    userInfo.value.blacklisted ? 1 : 0,
+    userInfo.value.credit_score ?? '',
+    bookingsReady.value ? creditStats.value.overdue : '',
+    userInfo.value.blacklisted_at || ''
+  ].join('|')
+)
+const { dismissed: restrictionDismissed, dismiss: dismissRestriction } =
+  useDismissibleNotice(restrictionKey, restrictionFingerprint)
+
+const STATUS_TEXT = {
+  pending: '待审批',
+  approved: '使用中',
+  returning: '归还中',
+  returned: '已归还',
+  rejected: '已拒绝',
+  cancelled: '已取消'
+}
+
+const statusText = status => STATUS_TEXT[status] || status
+
+const recentBookings = computed(() =>
+  [...bookings.value]
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+    .slice(0, 2)
+)
+
+const creditDetail = computed(() => {
+  const list = bookings.value
+  const now = new Date()
+  const pad = num => String(num).padStart(2, '0')
+  const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`
+  const monthCount = list.filter(
+    item => String(item.created_at || '').slice(0, 7) === month
+  ).length
+  const returned = list.filter(
+    item => item.status === 'returned' && item.borrow_start && item.borrow_end
+  )
+  const avgDays = returned.length
+    ? Math.round(
+        (returned.reduce((total, item) => {
+          const days = (new Date(item.borrow_end) - new Date(item.borrow_start)) / 86400000 + 1
+          return total + Math.max(1, Math.round(days))
+        }, 0) /
+          returned.length) *
+          10
+      ) / 10
+    : 0
+  const reviewRate = returned.length
+    ? Math.round(
+        (returned.filter(item => Number(item.review_rating) > 0).length / returned.length) * 100
+      )
+    : 0
+  return { monthCount, avgDays, reviewRate }
 })
 
 watch(
@@ -286,15 +368,7 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="page-shell">
-    <div v-if="!isAdmin" class="page-head">
-      <div>
-        <span class="eyebrow">ACCOUNT CENTER</span>
-        <h1>个人中心</h1>
-        <p>维护个人资料、登录密码与账号安全</p>
-      </div>
-    </div>
-
+  <div class="page-shell profile-page">
     <!-- 资料横幅 -->
     <section class="profile-banner fade-up">
       <span class="banner-glow a"></span>
@@ -303,11 +377,10 @@ async function handleLogout() {
 
       <div class="banner-left">
         <div class="avatar-wrap">
-          <el-avatar :size="72" class="profile-avatar" :src="avatarSrc || undefined">
-            {{ avatarText }}
-          </el-avatar>
-          <label class="avatar-edit" :class="{ loading: uploading }" title="更换头像">
-            <el-icon><Camera /></el-icon>
+          <label class="avatar-label" :class="{ loading: uploading }" title="点击更换头像">
+            <el-avatar :size="48" class="profile-avatar" :src="avatarSrc || undefined">
+              {{ avatarText }}
+            </el-avatar>
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp"
@@ -350,7 +423,10 @@ async function handleLogout() {
       </div>
     </section>
 
-    <section v-if="userInfo.blacklisted" class="card blacklist-card">
+    <section
+      v-if="userInfo.blacklisted && bookingsReady && !restrictionDismissed"
+      class="card blacklist-card"
+    >
       <span class="blacklist-icon"><el-icon><WarningFilled /></el-icon></span>
       <div class="blacklist-copy">
         <strong>借用权限已受限</strong>
@@ -362,51 +438,97 @@ async function handleLogout() {
         </span>
         <small>你仍可浏览设备与查看历史记录，但无法提交新的借用或续借申请。</small>
       </div>
+      <div class="blacklist-actions">
+        <button type="button" class="blacklist-dismiss" @click="dismissRestriction">我知道了</button>
+        <button
+          type="button"
+          class="blacklist-close"
+          aria-label="关闭信用受限提示"
+          @click="dismissRestriction"
+        >
+          <el-icon><Close /></el-icon>
+        </button>
+      </div>
     </section>
 
     <div class="profile-grid">
-      <aside class="card profile-card">
-        <div class="profile-meta">
-          <div class="meta-row">
-            <span>邮箱</span>
-            <strong>{{ userInfo.email || '未绑定' }}</strong>
+      <div class="profile-col">
+        <section class="card card-pad">
+          <div class="card-head">
+            <h3>账号概要</h3>
+            <span class="muted small">账号与角色由管理员维护</span>
           </div>
-          <div class="meta-row">
-            <span>手机号</span>
-            <strong>{{ userInfo.phone || '未填写' }}</strong>
-          </div>
-          <div class="meta-row">
-            <span>账号角色</span>
-            <strong>{{ roleText }}</strong>
-          </div>
-          <div class="meta-row">
-            <span>注册时间</span>
-            <strong>{{ joinedAt }}</strong>
-          </div>
-        </div>
 
-        <div class="security-list">
-          <span class="security-title">安全项检查</span>
-          <div v-for="item in securityItems" :key="item.label" class="security-item" :class="{ done: item.done }">
-            <span class="check-dot">
-              <el-icon v-if="item.done"><Check /></el-icon>
-            </span>
-            <span>{{ item.label }}</span>
-            <em>{{ item.done ? `+${item.weight}` : '待完善' }}</em>
+          <div class="profile-meta">
+            <div class="meta-row">
+              <span>邮箱</span>
+              <strong>{{ userInfo.email || '未绑定' }}</strong>
+            </div>
+            <div class="meta-row">
+              <span>手机号</span>
+              <strong>{{ userInfo.phone || '未填写' }}</strong>
+            </div>
+            <div class="meta-row">
+              <span>账号角色</span>
+              <strong>{{ roleText }}</strong>
+            </div>
+            <div class="meta-row">
+              <span>注册时间</span>
+              <strong>{{ joinedAt }}</strong>
+            </div>
+            <div class="meta-row">
+              <span>账号状态</span>
+              <strong :class="{ 'text-danger': userInfo.blacklisted }">
+                {{ userInfo.blacklisted ? '借用受限' : '正常' }}
+              </strong>
+            </div>
           </div>
-        </div>
 
-        <el-button class="logout-btn" @click="handleLogout">
-          <el-icon><SwitchButton /></el-icon>
-          退出登录
-        </el-button>
-      </aside>
+          <div class="security-list">
+            <span class="security-title">安全项检查</span>
+            <div v-for="item in securityItems" :key="item.label" class="security-item" :class="{ done: item.done }">
+              <span class="check-dot">
+                <el-icon v-if="item.done"><Check /></el-icon>
+              </span>
+              <span>{{ item.label }}</span>
+              <em>{{ item.done ? `+${item.weight}` : '待完善' }}</em>
+            </div>
+          </div>
 
-      <div class="right-col">
+          <div class="account-actions">
+            <el-button class="logout-btn" @click="handleLogout">
+              <el-icon><SwitchButton /></el-icon>
+              退出登录
+            </el-button>
+            <el-button v-if="!isAdmin" type="danger" text @click="deleteVisible = true">注销账号</el-button>
+          </div>
+        </section>
+
+        <section class="card card-pad recent-card">
+          <div class="card-head">
+            <h3>最近借用</h3>
+            <span class="muted small">最新 {{ recentBookings.length }} 条申请</span>
+          </div>
+
+          <div v-if="recentBookings.length" class="recent-list">
+            <div v-for="item in recentBookings" :key="item.id" class="recent-row">
+              <div class="recent-main">
+                <strong>{{ item.device_name }}</strong>
+                <span>{{ item.borrow_start }} ~ {{ item.borrow_end }}</span>
+              </div>
+              <em :class="`state-${item.status}`">{{ statusText(item.status) }}</em>
+            </div>
+          </div>
+          <div v-else class="recent-empty">还没有借用记录，去设备大厅挑一台设备吧。</div>
+        </section>
+
+      </div>
+
+      <div class="profile-col">
         <section class="card card-pad">
           <div class="card-head">
             <h3>基本资料</h3>
-            <span class="muted small">账号与角色由管理员维护</span>
+            <span class="muted small">用于借用申请与联系</span>
           </div>
 
           <el-form label-position="top">
@@ -437,7 +559,7 @@ async function handleLogout() {
         <section class="card card-pad">
           <div class="card-head">
             <h3>安全设置</h3>
-            <span class="muted small">修改密码后需要重新登录其他设备</span>
+            <span class="muted small">修改密码后其他设备需重新登录</span>
           </div>
 
           <el-form label-position="top">
@@ -455,6 +577,11 @@ async function handleLogout() {
               </el-form-item>
             </div>
 
+            <ul class="security-hint">
+              <li>密码至少 6 位，建议同时包含字母与数字。</li>
+              <li>修改成功后，其他设备上的登录状态会自动退出。</li>
+            </ul>
+
             <div class="form-actions">
               <el-button type="primary" plain :loading="pwdSaving" @click="savePassword">
                 <el-icon><Key /></el-icon>
@@ -464,9 +591,33 @@ async function handleLogout() {
           </el-form>
         </section>
 
+        <section class="card card-pad rules-card">
+          <div class="card-head">
+            <h3>借用规则</h3>
+            <span class="muted small">来自平台当前配置</span>
+          </div>
+
+          <ul class="rule-list">
+            <li>
+              <strong>{{ rules.booking_advance_days }} 天</strong>
+              <span>最多可提前 {{ rules.booking_advance_days }} 天提交预约</span>
+            </li>
+            <li>
+              <strong>{{ rules.max_borrow_days }} 天</strong>
+              <span>单次借用最长 {{ rules.max_borrow_days }} 天</span>
+            </li>
+            <li>
+              <strong>{{ rules.max_active_bookings }} 条</strong>
+              <span>同时进行中的借用最多 {{ rules.max_active_bookings }} 条</span>
+            </li>
+          </ul>
+        </section>
+      </div>
+
+      <div class="profile-col">
         <section class="card card-pad">
           <div class="card-head">
-            <h3>借用概览</h3>
+            <h3>信用概览</h3>
             <span class="muted small">累计 {{ bookings.length }} 条记录</span>
           </div>
 
@@ -489,6 +640,21 @@ async function handleLogout() {
             </div>
           </div>
 
+          <div class="credit-detail">
+            <div class="detail-row">
+              <span>本月借用</span>
+              <strong>{{ creditDetail.monthCount }} 次</strong>
+            </div>
+            <div class="detail-row">
+              <span>平均借用时长</span>
+              <strong>{{ creditDetail.avgDays }} 天</strong>
+            </div>
+            <div class="detail-row">
+              <span>归还评价率</span>
+              <strong>{{ creditDetail.reviewRate }}%</strong>
+            </div>
+          </div>
+
           <p class="credit-tip">
             按时归还、及时评价有助于提升信用分；逾期未还会影响后续借用申请。
           </p>
@@ -508,9 +674,7 @@ async function handleLogout() {
               <strong>界面主题</strong>
               <span>当前为{{ ui.isDark ? '深夜温室' : '森野浅色' }}</span>
             </div>
-            <el-button size="small" @click="ui.toggleTheme()">
-              切换为{{ ui.isDark ? '浅色' : '深色' }}
-            </el-button>
+            <ThemeToggle />
           </div>
 
           <div class="pref-row">
@@ -519,7 +683,7 @@ async function handleLogout() {
             </div>
             <div class="pref-copy">
               <strong>项目专属光标</strong>
-              <span>跟随光晕，支持悬停 / 文本 / 加载与左右中键状态</span>
+              <span>跟随光晕，支持悬停 / 文本 / 加载状态</span>
             </div>
             <el-switch
               :model-value="ui.cursorEnabled"
@@ -532,28 +696,19 @@ async function handleLogout() {
               <el-icon><Bell /></el-icon>
             </div>
             <div class="pref-copy">
-              <strong>消息通知</strong>
-              <span>接收审批结果与到期提醒</span>
+              <strong>首页到期提醒</strong>
+              <span>在借设备临近到期时，在首页提示条中提醒</span>
             </div>
-            <el-switch v-model="notifyEnabled" aria-label="开启审批结果与到期提醒" />
+            <el-switch v-model="notifyEnabled" aria-label="开启首页到期提醒" />
           </div>
-        </section>
 
-        <section v-if="!isAdmin" class="card card-pad danger-card">
-          <div class="card-head">
-            <h3>账号注销</h3>
-            <span class="muted small">注销后账号与借用记录将不可恢复</span>
-          </div>
-          <p class="danger-text">
-            如果确认不再使用平台，可在验证当前密码后注销账号。仍有未归还设备时无法注销。
-          </p>
-          <el-button type="danger" plain @click="deleteVisible = true">注销账号</el-button>
+          <p class="pref-hint">偏好仅保存在当前浏览器，更换设备后可单独设置。</p>
         </section>
       </div>
     </div>
 
     <el-dialog v-model="deleteVisible" title="确认注销账号" width="420px">
-      <p class="dialog-text">此操作不可恢复，请输入当前登录密码以确认身份。</p>
+      <p class="dialog-text">注销后账号将无法登录，历史申请与归档记录会保留并脱敏展示。请输入当前登录密码确认身份。</p>
       <el-input v-model="deletePassword" type="password" show-password placeholder="请输入当前密码" />
       <template #footer>
         <el-button @click="deleteVisible = false">取消</el-button>

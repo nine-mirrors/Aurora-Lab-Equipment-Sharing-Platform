@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/useUserStore'
 import { useUiStore } from '@/stores/Ui'
 import BrandMark from '@/components/common/BrandMark.vue'
@@ -46,7 +46,17 @@ const displayName = computed(
 const avatarText = computed(() => displayName.value.slice(0, 1))
 const avatarSrc = computed(() => userStore.userInfo?.avatar || '')
 
-function logout() {
+async function logout() {
+  try {
+    await ElMessageBox.confirm('退出后需要重新登录才能进入管理后台，确定退出吗？', '退出登录', {
+      confirmButtonText: '确认退出',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+  } catch {
+    return
+  }
+
   localStorage.removeItem('token')
   localStorage.removeItem('user')
   localStorage.removeItem('rememberUser')

@@ -9,7 +9,8 @@ import {
   checkBookingAvailability,
   createBooking,
   dateKey,
-  extendBooking
+  extendBooking,
+  syncDeviceStock
 } from '../services/booking-service.js'
 
 const router = Router()
@@ -34,6 +35,8 @@ router.post('/bookings', requireAuth(), (req, res) => {
   if (!result.ok) return fail(res, result.message, result.code || 400)
 
   const { booking } = result
+  // 提交即占用：创建成功后立即按占用口径重算库存，避免并发提交看到旧库存
+  syncDeviceStock(db)
   logBusiness('booking.create', {
     bookingId: booking.id,
     userId: req.user.id,
@@ -62,7 +65,7 @@ function countReserved(db, deviceId, key) {
   return db.bookings.filter(
     item =>
       item.device_id === deviceId &&
-      ['approved', 'returning'].includes(item.status) &&
+      ['pending', 'approved', 'returning'].includes(item.status) &&
       item.borrow_start <= key &&
       item.borrow_end >= key
   ).length
@@ -137,7 +140,8 @@ router.get('/bookings/my', requireAuth(), (req, res) => {
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
     .map(item => ({
       ...item,
-      is_overdue: item.status === 'approved' && item.borrow_end < dateKey()
+      is_overdue:
+        ['approved', 'returning'].includes(item.status) && item.borrow_end < dateKey()
     }))
 
   ok(res, {
@@ -171,6 +175,7 @@ router.patch('/bookings/:id/cancel', requireAuth(), (req, res) => {
 
   booking.status = 'cancelled'
   booking.cancelled_at = new Date().toISOString()
+  syncDeviceStock(db)
   logBusiness('booking.cancel', { bookingId: booking.id, userId: req.user.id })
   saveDB()
 
@@ -213,11 +218,7 @@ router.patch('/bookings/:id/pickup', requireAuth(), (req, res) => {
   if (booking.status !== 'approved') return fail(res, '当前状态无法确认取件')
   if (booking.picked_up_at) return ok(res, booking, '已确认取件')
 
-  const { code } = req.body || {}
-  if (booking.pickup_code && String(code || '') !== String(booking.pickup_code)) {
-    return fail(res, '取件码不正确，请核对后重试')
-  }
-
+  // 取件码只作记录与展示，不作为取件校验条件
   booking.picked_up_at = new Date().toISOString()
   logBusiness('booking.pickup', { bookingId: booking.id, userId: req.user.id })
   saveDB()
@@ -232,9 +233,17 @@ router.patch('/bookings/:id/return', requireAuth(), (req, res) => {
   if (booking.status !== 'approved') {
     return fail(res, '当前状态不能申请归还')
   }
+  if (!booking.picked_up_at) {
+    return fail(res, '请先确认取件后再发起归还')
+  }
+  if (booking.borrow_start > dateKey()) {
+    return fail(res, '借用尚未开始，无法发起归还')
+  }
 
   booking.status = 'returning'
   booking.return_requested_at = new Date().toISOString()
+  // 重新提交归还时清空上一次的拒绝原因，避免详情页继续展示旧的驳回信息
+  booking.return_reject_reason = ''
   booking.return_code = booking.return_code || generateCode()
   logBusiness('booking.return', { bookingId: booking.id, userId: req.user.id })
   saveDB()

@@ -218,11 +218,6 @@ onBeforeUnmount(() => clearInterval(timer))
       </button>
     </el-form>
 
-    <div class="notice">
-      <el-icon><InfoFilled /></el-icon>
-      <span>验证码 10 分钟内有效；未配置 SMTP 时验证码仅输出到服务端控制台。</span>
-    </div>
-
     <template #footer>
       <span>已经有账号？</span>
       <router-link to="/login" class="footer-link">直接登录</router-link>
@@ -360,29 +355,6 @@ onBeforeUnmount(() => clearInterval(timer))
 
 .submit-btn:hover .btn-shine {
   animation: shine 1.1s var(--ease-out);
-}
-
-.notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 16px;
-  padding: 10px 12px;
-  border-radius: 11px;
-  background: var(--primary-soft);
-  color: var(--text-2);
-  font-size: 11.5px;
-  line-height: 1.65;
-}
-
-.notice .el-icon {
-  margin-top: 2px;
-  color: var(--primary);
-  flex: none;
-}
-
-.notice b {
-  color: var(--primary);
 }
 
 .footer-link {

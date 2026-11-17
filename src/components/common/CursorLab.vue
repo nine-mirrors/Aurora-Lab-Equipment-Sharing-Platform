@@ -22,7 +22,6 @@ let raf = null
 let seq = 0
 let lastTarget = null
 let pressTimer = null
-let reduceQuery = null
 let pointerQuery = null
 
 const pointer = { x: -200, y: -200 }
@@ -44,11 +43,7 @@ const badgeText = computed(() => {
 const hasBadge = computed(() => Boolean(badgeText.value))
 
 function canUseCursor() {
-  return (
-    ui.cursorEnabled &&
-    window.matchMedia('(pointer: fine)').matches &&
-    !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
+  return ui.cursorEnabled && window.matchMedia('(pointer: fine)').matches
 }
 
 function detectMode(target) {
@@ -187,7 +182,6 @@ function onMediaChange() {
 }
 
 onMounted(() => {
-  reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
   pointerQuery = window.matchMedia('(pointer: fine)')
   evaluate()
 
@@ -199,7 +193,6 @@ onMounted(() => {
   document.addEventListener('pointerleave', onPointerLeave)
   document.addEventListener('pointerenter', onPointerEnter)
 
-  reduceQuery.addEventListener?.('change', onMediaChange)
   pointerQuery.addEventListener?.('change', onMediaChange)
 })
 
@@ -223,7 +216,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', onWindowBlur)
   document.removeEventListener('pointerleave', onPointerLeave)
   document.removeEventListener('pointerenter', onPointerEnter)
-  reduceQuery?.removeEventListener?.('change', onMediaChange)
   pointerQuery?.removeEventListener?.('change', onMediaChange)
 })
 </script>
@@ -535,12 +527,6 @@ html.cursor-none * {
 }
 
 @media (pointer: coarse) {
-  .cursor-lab {
-    display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
   .cursor-lab {
     display: none;
   }

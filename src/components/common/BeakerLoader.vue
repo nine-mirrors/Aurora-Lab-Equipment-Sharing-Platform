@@ -217,13 +217,4 @@ const active = computed(() => value.value >= 100 || props.shake)
     transform: translateY(-42px) scale(1.05);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .beaker-glow,
-  .wave,
-  .bubble,
-  .beaker-loader.shaking .beaker-svg {
-    animation: none;
-  }
-}
 </style>

@@ -91,6 +91,57 @@ button {
   padding: 28px 34px 52px;
 }
 
+/* ---------- 管理端整屏模式 ----------
+   除数据总览外，管理页撑满内容区高度，页面级不出现滚动条，
+   超出内容由卡片内的表格 / 列表区域自行滚动。
+   学生端个别页面（如「我的申请」）也复用这套规则。 */
+.fit-view .page-shell {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 22px;
+}
+
+.fit-view .page-shell > .fit-card {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.fit-view .fit-card > .fit-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Element Plus 表格撑满卡片剩余高度，行超出时由表格自身滚动 */
+.fit-view .fit-card > .el-table {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+@media (max-width: 820px) {
+  /* 小屏内容无法压缩，恢复自然高度，滚动交回页面 */
+  .fit-view .page-shell {
+    height: auto;
+    padding-bottom: 96px;
+  }
+
+  .fit-view .page-shell > .fit-card {
+    flex: 0 1 auto;
+    overflow: visible;
+  }
+
+  .fit-view .fit-card > .el-table,
+  .fit-view .fit-card > .fit-scroll {
+    flex: 0 1 auto;
+    overflow: visible;
+  }
+}
+
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -257,6 +308,7 @@ button {
   display: grid;
   grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr);
   gap: 18px;
+  margin-bottom: 18px;
 }
 
 .grid-2-even {
@@ -817,16 +869,6 @@ button {
   outline-offset: 3px;
 }
 
-/* ---------- 动效减弱：保留透明度反馈，停掉循环类动画 ---------- */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-iteration-count: 1 !important;
-    scroll-behavior: auto !important;
-  }
-}
-
 /* ---------- 窄屏：弹窗 / 抽屉 / 消息框不再固定宽度 ---------- */
 @media (max-width: 640px) {
   .el-dialog {
@@ -1054,19 +1096,5 @@ button {
 
   .el-input-number .el-input__wrapper {
     min-height: 42px !important;
-  }
-}
-
-/* 减弱而非全灭：保留透明度/颜色反馈，去掉位移、缩放、循环与长动画 */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    animation-delay: 0s !important;
-    transition-property: opacity, color, background-color, border-color, box-shadow !important;
-    transition-duration: 0.12s !important;
-    scroll-behavior: auto !important;
   }
 }

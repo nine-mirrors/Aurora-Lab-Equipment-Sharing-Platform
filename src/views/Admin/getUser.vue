@@ -115,7 +115,7 @@ function handlePageChange(value) {
 async function handleDelete(row) {
   try {
     await ElMessageBox.confirm(
-      `确定注销「${row.name}（${row.account}）」吗？该用户的借用记录也会一并删除，操作不可恢复。`,
+      `确定注销「${row.name}（${row.account}）」吗？注销后该用户的历史申请与归档记录会保留并脱敏展示，账号无法再登录。`,
       '注销账号',
       { confirmButtonText: '确认注销', cancelButtonText: '取消', type: 'warning' }
     )
@@ -202,7 +202,7 @@ onMounted(() => {
       <div class="u-stat card">
         <span>平台账号</span>
         <strong>{{ stats.total }}</strong>
-        <small>全部注册用户</small>
+        <small>全部注册用户 · 已注销 {{ stats.deleted || 0 }}</small>
       </div>
       <div class="u-stat card tone-primary">
         <span>学生账号</span>
@@ -226,7 +226,7 @@ onMounted(() => {
       </div>
     </section>
 
-    <div class="card card-pad">
+    <div class="card card-pad fit-card">
       <div class="toolbar">
         <div class="tabs" role="tablist" aria-label="用户角色">
           <button
@@ -317,11 +317,12 @@ onMounted(() => {
           <el-table-column label="账号状态" min-width="122">
             <template #default="{ row }">
               <div class="status-cell">
-                <span v-if="row.blacklisted" class="blacklist-tag" :title="row.blacklist_reason">
+                <span v-if="row.deleted" class="blacklist-tag">已注销</span>
+                <span v-else-if="row.blacklisted" class="blacklist-tag" :title="row.blacklist_reason">
                   <i></i>已拉黑
                 </span>
                 <span v-else class="normal-tag">正常</span>
-                <small v-if="row.blacklisted && row.blacklist_reason" :title="row.blacklist_reason">{{ row.blacklist_reason }}</small>
+                <small v-if="!row.deleted && row.blacklisted && row.blacklist_reason" :title="row.blacklist_reason">{{ row.blacklist_reason }}</small>
               </div>
             </template>
           </el-table-column>
@@ -332,7 +333,7 @@ onMounted(() => {
 
           <el-table-column label="操作" width="144" align="right">
             <template #default="{ row }">
-              <div v-if="row.role !== 'admin'" class="row-actions">
+              <div v-if="row.role !== 'admin' && !row.deleted" class="row-actions">
                 <el-button
                   :type="row.blacklisted ? 'success' : 'warning'"
                   size="small"

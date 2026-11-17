@@ -64,6 +64,20 @@
   color: var(--text-3);
 }
 
+.ai-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.6;
+  color: var(--text-3);
+  vertical-align: 1px;
+}
+
 .detail-tabs {
   display: flex;
   gap: 3px;

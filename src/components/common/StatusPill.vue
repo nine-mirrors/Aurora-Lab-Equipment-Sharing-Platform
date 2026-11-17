@@ -20,7 +20,7 @@ const map = {
   active: { text: '在库', tone: 'success' },
   inactive: { text: '已下架', tone: 'info' },
   available: { text: '可借', tone: 'success' },
-  empty: { text: '已借完', tone: 'info' },
+  empty: { text: '暂无库存', tone: 'info' },
   overdue: { text: '已逾期', tone: 'danger' },
   maintenance: { text: '维护中', tone: 'warning' },
   'repair-pending': { text: '待维修', tone: 'warning' },

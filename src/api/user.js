@@ -36,6 +36,24 @@ export const sendResetEmailCode = (email) => {
   })
 }
 
+// 发送邮箱验证码（验证码登录）
+export const sendLoginEmailCode = (email) => {
+  return request({
+    url: '/api/auth/send-email-code',
+    method: 'POST',
+    data: { email, type: 'login' }
+  })
+}
+
+// 邮箱验证码登录
+export const loginByCode = (data) => {
+  return request({
+    url: '/api/auth/login-by-code',
+    method: 'POST',
+    data
+  })
+}
+
 // 重置密码
 export const resetPassword = (data) => {
   return request({

@@ -9,9 +9,10 @@ import cors from 'cors'
 import { getDB, saveDB } from './db.js'
 import { initDB } from './seed.js'
 import { migrateDB } from './migrate.js'
-import { requireAuth, requireNotBlacklisted, verifyPassword } from './auth.js'
+import { requireAuth, requireNotBlacklisted, verifyPassword, bumpTokenVersion, maskName } from './auth.js'
 import { settleOverdueCredit } from './credit.js'
-import { sendDueReminders } from './reminders.js'
+import { sendDueReminders, releaseExpiredPending } from './reminders.js'
+import { syncDeviceStock } from './services/booking-service.js'
 import { rateLimit } from './rate-limit.js'
 import { logApi, logException } from './logger.js'
 
@@ -22,6 +23,7 @@ import bookingRoutes from './routes/bookings.js'
 import adminRoutes from './routes/admin.js'
 import statsRoutes from './routes/stats.js'
 import aiRoutes from './routes/ai.js'
+import knowledgeRoutes from './routes/knowledge.js'
 import workspaceRoutes from './routes/workspace.js'
 import adminBaseRoutes from './routes/admin-base.js'
 import favoriteRoutes from './routes/favorites.js'
@@ -33,6 +35,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 initDB()
 migrateDB()
 settleOverdueCredit()
+releaseExpiredPending()
+// pending 提交即占用，启动时按新口径重算一次在库数量
+if (syncDeviceStock(getDB())) saveDB()
 
 // 演示账号密码保护：生产模式默认拒绝以 123456 启动，避免公网演示被直接接管
 function assertDemoPasswordSafe() {
@@ -58,7 +63,7 @@ function assertDemoPasswordSafe() {
 assertDemoPasswordSafe()
 
 const app = express()
-const PORT = Number(process.env.PORT) || 3000
+const PORT = Number(process.env.PORT) || 3100
 
 // 基础安全响应头；CSP 只作用于页面，避免影响纯 JSON 接口
 app.use((req, res, next) => {
@@ -123,6 +128,7 @@ app.use('/api', (req, res, next) => {
     try {
       settleOverdueCredit()
       sendDueReminders()
+      releaseExpiredPending()
     } catch (error) {
       console.error('[credit settle]', error)
     }
@@ -137,6 +143,7 @@ app.use('/api', categoryRoutes)
 app.use('/api', bookingRoutes)
 app.use('/api', adminRoutes)
 app.use('/api', aiRoutes)
+app.use('/api', knowledgeRoutes)
 app.use('/api', workspaceRoutes)
 app.use('/api', adminBaseRoutes)
 app.use('/api', favoriteRoutes)
@@ -157,21 +164,33 @@ app.delete('/api/account', requireAuth(), (req, res) => {
   }
 
   const active = db.bookings.some(
-    item => item.user_id === user.id && ['approved', 'returning'].includes(item.status)
+    item =>
+      item.user_id === user.id &&
+      ['pending', 'approved', 'returning'].includes(item.status)
   )
   if (active) {
-    return res.json({ code: 400, message: '你还有未归还的设备，暂时无法注销', data: null })
+    return res.json({ code: 400, message: '你还有未完成的申请，暂时无法注销', data: null })
   }
 
-  db.users = db.users.filter(item => item.id !== user.id)
-  db.bookings = db.bookings.filter(item => item.user_id !== user.id)
-  // 清理个人侧数据，避免注销后残留通知、收藏与推送订阅
+  // 软删除：保留历史申请与归档记录，仅标记注销并对展示名脱敏
+  const deletedAt = new Date().toISOString()
+  user.deleted_at = deletedAt
+  bumpTokenVersion(user)
+  const masked = maskName(user.name)
+  user.name = masked
+  db.bookings.forEach(item => {
+    if (item.user_id === user.id) item.user_name = maskName(item.user_name || masked)
+  })
+  db.audit_logs.forEach(item => {
+    if (item.actor_id === user.id) item.actor_name = maskName(item.actor_name || '')
+  })
+  // 清理个人侧临时数据，借用与信用记录保留用于归档查询
   db.notifications = (db.notifications || []).filter(item => item.user_id !== user.id)
   db.favorites = (db.favorites || []).filter(item => item.user_id !== user.id)
   db.push_subscriptions = (db.push_subscriptions || []).filter(item => item.user_id !== user.id)
   saveDB()
 
-  res.json({ code: 200, message: '账号已注销', data: null })
+  res.json({ code: 200, message: '账号已注销，历史申请与归档记录已保留', data: null })
 })
 
 app.use('/api', (req, res) => {
@@ -182,7 +201,11 @@ const distDir = path.join(__dirname, '..', 'dist')
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir))
   app.use((req, res, next) => {
-    if (req.method === 'GET' && !req.path.startsWith('/api')) {
+    if (
+      req.method === 'GET' &&
+      !req.path.startsWith('/api') &&
+      !req.path.startsWith('/uploads')
+    ) {
       return res.sendFile(path.join(distDir, 'index.html'))
     }
     next()

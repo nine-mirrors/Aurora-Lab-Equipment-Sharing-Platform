@@ -345,7 +345,7 @@ onMounted(async () => {
           AI 帮我挑
         </button>
         <div class="head-metric">
-          <span>可借设备</span>
+          <span>今日可借</span>
           <strong>{{ total }}</strong>
         </div>
         <div class="head-metric">

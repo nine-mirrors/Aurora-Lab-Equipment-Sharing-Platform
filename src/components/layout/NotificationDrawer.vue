@@ -100,7 +100,11 @@ async function enablePush() {
     const permission = await Notification.requestPermission()
     pushPermission.value = permission
     if (permission !== 'granted') {
-      ElMessage.warning('浏览器通知权限未开启')
+      ElMessage.warning(
+        permission === 'denied'
+          ? '浏览器已禁用通知：点地址栏左侧图标 → 通知 → 允许，再重新打开通知中心'
+          : '未获得通知权限：请在浏览器弹窗中选择「允许」'
+      )
       return
     }
 
@@ -170,6 +174,22 @@ async function testPush() {
 
 onMounted(setupPush)
 
+// 在浏览器站点设置里改过权限后，重新打开通知中心即可同步最新状态
+watch(
+  () => ui.notificationsOpen,
+  async open => {
+    if (!open || !pushSupported.value) return
+    pushPermission.value = Notification.permission
+    try {
+      const registration = await navigator.serviceWorker.ready
+      const existing = await registration.pushManager.getSubscription()
+      if (existing) pushSubscribed.value = true
+    } catch {
+      // 服务尚未就绪时保持原状态
+    }
+  }
+)
+
 watch(
   () => userStore.token,
   token => {
@@ -190,9 +210,12 @@ watch(
               <h3>通知中心</h3>
               <p>{{ store.unreadCount }} 条未读 · 平台动态与系统提醒</p>
             </div>
-            <button class="icon-btn" title="关闭" @click="close">
-              <el-icon><Close /></el-icon>
-            </button>
+            <div class="icon-with-tip">
+              <button class="icon-btn" type="button" aria-label="关闭通知中心" @click="close">
+                <el-icon><Close /></el-icon>
+              </button>
+              <span class="icon-tip" role="tooltip">关闭</span>
+            </div>
           </header>
 
           <div class="notice-tabs">
@@ -376,6 +399,56 @@ watch(
   transform: scale(0.94);
 }
 
+.icon-with-tip {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.icon-tip {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 50%;
+  z-index: 80;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--bg-inverse);
+  color: var(--text-invert);
+  font-size: 11.5px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -4px);
+  transition: opacity var(--dur-fast) ease, transform var(--dur-fast) var(--ease-out);
+}
+
+.icon-tip::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--bg-inverse);
+  transform: translate(-50%, 3px) rotate(45deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .icon-with-tip:hover .icon-tip {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.icon-with-tip:focus-within .icon-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
 .notice-tabs {
   display: flex;
   align-items: center;
@@ -496,6 +569,11 @@ watch(
 .notice-item.unread {
   background: color-mix(in srgb, var(--tone) 5%, transparent);
   border-color: color-mix(in srgb, var(--tone) 14%, transparent);
+}
+
+.notice-item.unread:hover {
+  background: color-mix(in srgb, var(--tone) 9%, transparent);
+  border-color: color-mix(in srgb, var(--tone) 22%, transparent);
 }
 
 .notice-icon {

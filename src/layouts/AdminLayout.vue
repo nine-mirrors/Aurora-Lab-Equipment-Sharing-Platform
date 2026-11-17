@@ -4,6 +4,7 @@ import { RouterView, useRoute } from 'vue-router'
 import AdminSidebar from '@/components/layout/AdminSidebar.vue'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
 import ParticleField from '@/components/common/ParticleField.vue'
+import { searchShortcut } from '@/utils/platform.js'
 import { useUiStore } from '@/stores/Ui'
 import { useNotificationStore } from '@/stores/Notification'
 import { useAiStore } from '@/stores/useAiStore'
@@ -16,6 +17,14 @@ const ai = useAiStore()
 
 const mobileOpen = ref(false)
 
+// 仅基础数据与系统数据保留整屏布局；设备 / 申请 / 维护 / 用户页恢复整页滚动，
+// 表格随行数撑开，分页跟在列表下方，避免卡片内部再出现第二条滚动条
+const FIT_ROUTES = new Set([
+  '/admin/baseData',
+  '/admin/systemData'
+])
+const isFitView = computed(() => FIT_ROUTES.has(route.path))
+
 const title = computed(() => route.meta?.title || '管理后台')
 const subtitle = computed(() => route.meta?.subtitle || '实验室设备共享与智能调度平台')
 const today = new Date().toLocaleDateString('zh-CN', {
@@ -27,7 +36,7 @@ const today = new Date().toLocaleDateString('zh-CN', {
 </script>
 
 <template>
-  <div class="admin-layout">
+  <div class="admin-layout" :class="{ 'fit-view': isFitView }">
     <div class="admin-aurora" aria-hidden="true">
       <span class="admin-glow g1"></span>
       <span class="admin-glow g2"></span>
@@ -58,7 +67,7 @@ const today = new Date().toLocaleDateString('zh-CN', {
           <button class="topbar-search" type="button" @click="ui.openPalette()">
             <el-icon><Search /></el-icon>
             <span>搜索</span>
-            <span class="kbd">⌘K</span>
+            <span class="kbd">{{ searchShortcut }}</span>
           </button>
 
           <button
@@ -107,6 +116,13 @@ const today = new Date().toLocaleDateString('zh-CN', {
   isolation: isolate;
 }
 
+/* 整屏模式：除数据总览外的管理页撑满视口，页面级不出现滚动条 */
+.admin-layout.fit-view {
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .admin-aurora {
   position: fixed;
   inset: 0;
@@ -147,6 +163,7 @@ const today = new Date().toLocaleDateString('zh-CN', {
 .admin-main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -321,6 +338,18 @@ const today = new Date().toLocaleDateString('zh-CN', {
 .admin-content {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+}
+
+.admin-layout.fit-view .admin-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.admin-layout.fit-view .route-stage {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 @media (max-width: 1100px) {
@@ -334,6 +363,21 @@ const today = new Date().toLocaleDateString('zh-CN', {
 }
 
 @media (max-width: 820px) {
+  /* 小屏内容无法压缩，恢复自然高度并允许页面滚动 */
+  .admin-layout.fit-view {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  .admin-layout.fit-view .admin-content {
+    overflow: visible;
+  }
+
+  .admin-layout.fit-view .route-stage {
+    flex: 0 1 auto;
+  }
+
   .admin-topbar {
     padding: 10px 16px;
     gap: 10px;
@@ -347,7 +391,6 @@ const today = new Date().toLocaleDateString('zh-CN', {
 
   .title-row span,
   .topbar-search span,
-  .topbar-search .kbd,
   .status-dot {
     display: none;
   }

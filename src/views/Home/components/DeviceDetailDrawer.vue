@@ -7,12 +7,12 @@ import { formatDateKey as formatDate } from '@/utils/date'
 import {
   actionText,
   canApply,
-  categoryInitial,
   devicePillStatus,
   isRepairing,
   stockPercent
 } from '@/utils/device-presenter'
 import AppSkeleton from '@/components/common/AppSkeleton.vue'
+import DeviceThumb from '@/components/common/DeviceThumb.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import StatusPill from '@/components/common/StatusPill.vue'
 
@@ -77,8 +77,8 @@ const action = computed(() =>
 function deviceStatusText(item) {
   if (isRepairing(item)) return '维护中'
   if (item?.maintenance_status === 'pending') return '待维修'
-  if (Number(item?.available_qty)) return '在库可借'
-  return '暂无库存'
+  if (Number(item?.available_qty)) return '今日可借'
+  return '今日已约满'
 }
 
 function monthKey(date = new Date()) {
@@ -181,14 +181,16 @@ watch(detailTab, tab => {
             background: `color-mix(in srgb, ${accent} 14%, transparent)`
           }"
         >
-          <img v-if="device.image" :src="device.image" alt="" class="device-thumb" />
-          <template v-else>{{ categoryInitial(device.category) }}</template>
+          <DeviceThumb :category="device.category" :image="device.image" />
         </span>
         <div class="detail-title">
           <h3>{{ device.name }}</h3>
           <span>
             {{ device.category }}
             <template v-if="reviewSummary.rating"> · ★ {{ ratingText }}</template>
+            <em v-if="device.image" class="ai-flag" title="AI 生成示意图，非实拍">
+              AI 生成示意图 · 非实拍
+            </em>
           </span>
         </div>
         <StatusPill :status="devicePillStatus(device)" />
@@ -225,7 +227,7 @@ watch(detailTab, tab => {
               ></i>
             </div>
             <span class="stock-text">
-              <b>{{ device.available_qty }}</b> / {{ device.total_qty }} 台可借
+              <b>{{ device.available_qty }}</b> / {{ device.total_qty }} 台今日可借
             </span>
           </div>
         </div>

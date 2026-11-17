@@ -167,7 +167,7 @@ onMounted(() => {
       </div>
     </section>
 
-    <div class="card card-pad db-card">
+    <div class="card card-pad db-card fit-card">
       <div class="card-head">
         <h3>数据表规模<span class="sub">按记录数排序</span></h3>
       </div>
@@ -184,7 +184,7 @@ onMounted(() => {
         @action="loadDb"
       />
 
-      <div v-else-if="db.tables.length" class="table-grid">
+      <div v-else-if="db.tables.length" class="table-grid fit-scroll">
         <div v-for="table in db.tables" :key="table.key" class="table-item">
           <div class="table-copy">
             <strong>{{ table.label }}</strong>
@@ -226,7 +226,7 @@ onMounted(() => {
       </div>
     </div>
 
-    <div class="card card-pad">
+    <div class="card card-pad fit-card">
       <div class="card-head">
         <h3>操作审计<span class="sub">共 {{ total }} 条</span></h3>
       </div>
@@ -318,6 +318,14 @@ onMounted(() => {
   margin-bottom: 18px;
 }
 
+.search-input {
+  width: 260px;
+}
+
+.select {
+  width: 150px;
+}
+
 .d-stat {
   display: flex;
   flex-direction: column;
@@ -357,15 +365,15 @@ onMounted(() => {
 
 .table-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 10px;
 }
 
 .table-item {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 4px 10px;
-  padding: 11px 13px;
+  gap: 3px 10px;
+  padding: 8px 10px;
   border-radius: 12px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-soft);

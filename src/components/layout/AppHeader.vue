@@ -8,6 +8,7 @@ import { useNotificationStore } from '@/stores/Notification'
 import { useAiStore } from '@/stores/useAiStore'
 import BrandMark from '@/components/common/BrandMark.vue'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
+import { searchShortcut } from '@/utils/platform.js'
 import {
   ArrowDown,
   MagicStick,
@@ -100,22 +101,26 @@ function openAi() {
         <button class="search-trigger" type="button" @click="ui.openPalette()">
           <el-icon><Search /></el-icon>
           <span class="search-label">搜索设备、页面…</span>
-          <span class="kbd">⌘K</span>
+          <span class="kbd">{{ searchShortcut }}</span>
         </button>
 
         <ThemeToggle />
 
-        <button
-          class="icon-btn bell-btn"
-          type="button"
-          title="通知中心"
-          @click="ui.openNotifications()"
-        >
-          <el-icon><Bell /></el-icon>
-          <i v-if="notificationStore.unreadCount" class="badge">
-            {{ notificationStore.unreadCount > 9 ? '9+' : notificationStore.unreadCount }}
-          </i>
-        </button>
+        <div class="icon-with-tip">
+          <button
+            class="icon-btn bell-btn"
+            type="button"
+            aria-label="通知中心"
+            aria-haspopup="dialog"
+            @click="ui.openNotifications()"
+          >
+            <el-icon><Bell /></el-icon>
+            <i v-if="notificationStore.unreadCount" class="badge">
+              {{ notificationStore.unreadCount > 9 ? '9+' : notificationStore.unreadCount }}
+            </i>
+          </button>
+          <span class="icon-tip" role="tooltip">通知中心</span>
+        </div>
 
         <span class="today">{{ today }}</span>
 
@@ -353,6 +358,63 @@ function openAi() {
   transform: scale(0.94);
 }
 
+.icon-with-tip {
+  position: relative;
+  display: inline-flex;
+}
+
+/* 自绘提示浮层，替代浏览器原生 title 提示 */
+.icon-tip {
+  position: absolute;
+  top: calc(100% + 9px);
+  left: 50%;
+  z-index: 80;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--bg-inverse);
+  color: var(--text-invert);
+  font-size: 11.5px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -4px);
+  transition: opacity var(--dur-fast) ease, transform var(--dur-fast) var(--ease-out);
+}
+
+.icon-tip::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--bg-inverse);
+  transform: translate(-50%, 3px) rotate(45deg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .icon-with-tip:hover .icon-tip {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.icon-with-tip:focus-within .icon-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* 移动端没有 hover，点击直接打开通知中心，不展示提示浮层 */
+@media (hover: none) {
+  .icon-tip {
+    display: none;
+  }
+}
+
 .badge {
   position: absolute;
   top: -5px;
@@ -554,6 +616,7 @@ function openAi() {
     height: 40px;
   }
 
+  .search-trigger .search-label,
   .search-trigger .kbd {
     display: none;
   }

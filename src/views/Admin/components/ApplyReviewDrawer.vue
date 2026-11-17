@@ -126,18 +126,18 @@ function close() {
           </button>
         </div>
 
-        <div v-if="reviewLoading" class="ai-review-loading">
+        <div v-if="reviewLoading && !reviewResult" class="ai-review-loading">
           <i></i><i></i><i></i>
           <span>正在核对申请人历史、库存、维护状态与时间冲突…</span>
         </div>
 
         <template v-else-if="reviewResult && reviewBookingId === row.id">
-          <div class="ai-rec" :class="`rec-${reviewResult.recommendation}`">
+          <div v-if="reviewResult.recommendation" class="ai-rec" :class="`rec-${reviewResult.recommendation}`">
             <strong>{{ reviewLabel(reviewResult.recommendation) }}</strong>
-            <span>参考分 {{ reviewResult.score }}</span>
+            <span>参考分 {{ reviewResult.score ?? '—' }}</span>
           </div>
 
-          <p class="ai-summary">{{ reviewResult.summary }}</p>
+          <p v-if="reviewResult.summary" class="ai-summary">{{ reviewResult.summary }}</p>
 
           <div v-if="reviewResult.reasons?.length" class="ai-list">
             <span>支持依据</span>
@@ -153,14 +153,14 @@ function close() {
             </ul>
           </div>
 
-          <div class="ai-note">
+          <div v-if="reviewResult.suggested_note" class="ai-note">
             <span>建议意见</span>
             <p>{{ reviewResult.suggested_note }}</p>
           </div>
 
           <small class="ai-meta">
-            {{ reviewResult.providerLabel }} · {{ reviewResult.model }} ·
-            {{ reviewResult.notice }}
+            <template v-if="reviewLoading">正在生成建议…</template>
+            <template v-else>{{ reviewResult.providerLabel }} · {{ reviewResult.notice }}</template>
           </small>
         </template>
 

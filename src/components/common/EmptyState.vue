@@ -132,11 +132,4 @@ defineEmits(['action'])
 .empty-state :deep(.el-button) {
   margin-top: 2px;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .orbit,
-  .empty-svg {
-    animation: none;
-  }
-}
 </style>

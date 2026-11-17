@@ -3,8 +3,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { DataLine, Lock, User } from '@element-plus/icons-vue'
-import { login } from '@/api/user'
+import { DataLine, Key, Lock, Message, User } from '@element-plus/icons-vue'
+import { login, loginByCode, sendLoginEmailCode } from '@/api/user'
 import { useUserStore } from '@/stores/useUserStore'
 import BrandMark from '@/components/common/BrandMark.vue'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
@@ -17,10 +17,19 @@ const route = useRoute()
 const userStore = useUserStore()
 
 const formRef = ref(null)
+const codeFormRef = ref(null)
 const loading = ref(false)
 const remember = ref(true)
 const success = ref(false)
 const successName = ref('')
+
+// 登录方式：密码登录 / 邮箱验证码登录
+const mode = ref('password')
+// 验证码重发冷却秒数，与后端 RESEND_INTERVAL 保持一致
+const RESEND_SECONDS = 60
+const sending = ref(false)
+const countdown = ref(0)
+let codeTimer = null
 
 const parallax = reactive({ x: 0, y: 0 })
 
@@ -29,9 +38,25 @@ const form = reactive({
   password: ''
 })
 
+const codeForm = reactive({
+  email: '',
+  code: ''
+})
+
 const rules = {
   account: [{ required: true, message: '请输入账号', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
+}
+
+const codeRules = {
+  email: [
+    { required: true, message: '请输入邮箱', trigger: 'blur' },
+    { type: 'email', message: '邮箱格式不正确', trigger: 'blur' }
+  ],
+  code: [
+    { required: true, message: '请输入邮箱验证码', trigger: 'blur' },
+    { pattern: /^\d{6}$/, message: '请输入 6 位数字验证码', trigger: 'blur' }
+  ]
 }
 
 const demoAccounts = [
@@ -76,7 +101,29 @@ function onMouseLeave() {
 function fillDemo(item) {
   form.account = item.account
   form.password = item.password
+  // 演示账号的邮箱同账号名，验证码登录模式下可直接使用
+  codeForm.email = `${item.account}@lab.edu.cn`
   ElMessage.success(`已填入${item.label}账号`)
+}
+
+function switchMode(next) {
+  if (mode.value === next) return
+  mode.value = next
+}
+
+// 密码登录与验证码登录共用的成功处理：写入登录态、播放过场、按角色回跳
+function completeLogin(user) {
+  successName.value = user.name || user.account
+  success.value = true
+
+  const fallback = user.role === 'admin' ? '/admin/dashboard' : '/homePage'
+  const target = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
+    ? route.query.redirect
+    : fallback
+
+  redirectTimer = setTimeout(() => {
+    router.replace(target)
+  }, 980)
 }
 
 async function handleLogin() {
@@ -109,17 +156,7 @@ async function handleLogin() {
       localStorage.removeItem(REMEMBER_KEY)
     }
 
-    successName.value = res.data.user.name || res.data.user.account
-    success.value = true
-
-    const fallback = res.data.user.role === 'admin' ? '/admin/dashboard' : '/homePage'
-    const target = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
-      ? route.query.redirect
-      : fallback
-
-    redirectTimer = setTimeout(() => {
-      router.replace(target)
-    }, 980)
+    completeLogin(res.data.user)
   } catch (error) {
     ElMessage.error(error?.response?.data?.message || '登录失败，请稍后重试')
   } finally {
@@ -127,12 +164,106 @@ async function handleLogin() {
   }
 }
 
+function clearCountdown() {
+  if (codeTimer) {
+    clearInterval(codeTimer)
+    codeTimer = null
+  }
+  countdown.value = 0
+}
+
+function startCountdown() {
+  clearCountdown()
+  countdown.value = RESEND_SECONDS
+  codeTimer = setInterval(() => {
+    countdown.value -= 1
+    if (countdown.value <= 0) clearCountdown()
+  }, 1000)
+}
+
+async function handleSendCode() {
+  if (sending.value || countdown.value > 0) return
+  if (!codeForm.email.trim()) {
+    ElMessage.warning('请输入邮箱')
+    return
+  }
+
+  try {
+    await codeFormRef.value.validateField('email')
+  } catch {
+    return
+  }
+
+  sending.value = true
+  try {
+    const res = await sendLoginEmailCode(codeForm.email.trim())
+    if (res.code !== 200) {
+      ElMessage.error(res.message || '验证码发送失败')
+      return
+    }
+
+    const devCode = res.data?.devCode
+    ElMessage.success(
+      devCode
+        ? `本次验证码：${devCode}（仅本机演示环境返回）`
+        : res.message || '如果该邮箱已注册，验证码将发送至邮箱，请查收'
+    )
+    startCountdown()
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.message || '验证码发送失败，请稍后重试')
+  } finally {
+    sending.value = false
+  }
+}
+
+async function handleCodeLogin() {
+  if (loading.value) return
+
+  try {
+    await codeFormRef.value.validate()
+  } catch {
+    return
+  }
+
+  loading.value = true
+  try {
+    const res = await loginByCode({
+      email: codeForm.email.trim(),
+      code: codeForm.code.trim()
+    })
+
+    if (res.code !== 200) {
+      ElMessage.error(res.message || '登录失败，请检查邮箱验证码')
+      return
+    }
+
+    userStore.setUser({
+      token: res.data.token,
+      role: res.data.user.role,
+      userInfo: res.data.user
+    })
+
+    completeLogin(res.data.user)
+  } catch (error) {
+    ElMessage.error(error?.response?.data?.message || '登录失败，请稍后重试')
+  } finally {
+    loading.value = false
+  }
+}
+
+function handleSubmit() {
+  return mode.value === 'password' ? handleLogin() : handleCodeLogin()
+}
+
 onMounted(() => {
   const saved = localStorage.getItem(REMEMBER_KEY)
   if (saved) form.account = saved
 })
 
-onBeforeUnmount(() => clearTimeout(redirectTimer))
+onBeforeUnmount(() => {
+  clearTimeout(redirectTimer)
+  clearCountdown()
+})
 </script>
 
 <template>
@@ -230,12 +361,44 @@ onBeforeUnmount(() => clearTimeout(redirectTimer))
           <p>登录后即可预约设备、查看借用进度</p>
         </div>
 
+        <div class="login-tabs" :class="`is-${mode}`" role="tablist" aria-label="登录方式">
+          <span class="login-tabs__thumb" aria-hidden="true"></span>
+          <button
+            id="tab-password"
+            type="button"
+            role="tab"
+            class="login-tab"
+            :class="{ active: mode === 'password' }"
+            :aria-selected="mode === 'password'"
+            aria-controls="pane-password"
+            @click="switchMode('password')"
+          >
+            密码登录
+          </button>
+          <button
+            id="tab-code"
+            type="button"
+            role="tab"
+            class="login-tab"
+            :class="{ active: mode === 'code' }"
+            :aria-selected="mode === 'code'"
+            aria-controls="pane-code"
+            @click="switchMode('code')"
+          >
+            验证码登录
+          </button>
+        </div>
+
         <el-form
+          v-if="mode === 'password'"
+          id="pane-password"
           ref="formRef"
           :model="form"
           :rules="rules"
           label-position="top"
           class="login-form"
+          role="tabpanel"
+          aria-labelledby="tab-password"
           @submit.prevent="handleLogin"
         >
           <el-form-item label="账号" prop="account">
@@ -266,21 +429,70 @@ onBeforeUnmount(() => clearTimeout(redirectTimer))
             <el-checkbox v-model="remember">记住账号</el-checkbox>
             <router-link to="/forgetPassword" class="forgot">忘记密码？</router-link>
           </div>
-
-          <button type="button" class="login-btn" :class="{ loading }" :disabled="loading" @click="handleLogin">
-            <span v-if="!loading" class="btn-text">
-              登 录
-              <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
-                <path d="M4 10h11M11 5l5 5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </span>
-            <span v-else class="btn-loading">
-              <i class="btn-spinner"></i>
-              正在验证身份…
-            </span>
-            <i class="btn-shine"></i>
-          </button>
         </el-form>
+
+        <el-form
+          v-else
+          id="pane-code"
+          ref="codeFormRef"
+          :model="codeForm"
+          :rules="codeRules"
+          label-position="top"
+          class="login-form"
+          role="tabpanel"
+          aria-labelledby="tab-code"
+          @submit.prevent="handleCodeLogin"
+        >
+          <el-form-item label="邮箱" prop="email">
+            <el-input
+              v-model="codeForm.email"
+              size="large"
+              placeholder="请输入账号绑定的邮箱"
+              :prefix-icon="Message"
+              autocomplete="email"
+              @keyup.enter="handleCodeLogin"
+            />
+          </el-form-item>
+
+          <el-form-item label="邮箱验证码" prop="code">
+            <div class="code-row">
+              <el-input
+                v-model="codeForm.code"
+                size="large"
+                maxlength="6"
+                inputmode="numeric"
+                placeholder="6 位数字验证码"
+                :prefix-icon="Key"
+                autocomplete="one-time-code"
+                @keyup.enter="handleCodeLogin"
+              />
+              <button
+                type="button"
+                class="code-btn"
+                :disabled="sending || countdown > 0"
+                @click="handleSendCode"
+              >
+                {{ countdown > 0 ? `${countdown}s 后重发` : sending ? '发送中…' : '获取验证码' }}
+              </button>
+            </div>
+          </el-form-item>
+
+          <p class="code-hint">验证码 10 分钟内有效；未注册的邮箱不会收到邮件。</p>
+        </el-form>
+
+        <button type="button" class="login-btn" :class="{ loading }" :disabled="loading" @click="handleSubmit">
+          <span v-if="!loading" class="btn-text">
+            登 录
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none">
+              <path d="M4 10h11M11 5l5 5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span v-else class="btn-loading">
+            <i class="btn-spinner"></i>
+            正在验证身份…
+          </span>
+          <i class="btn-shine"></i>
+        </button>
 
         <div class="demo-box">
           <div class="demo-title">

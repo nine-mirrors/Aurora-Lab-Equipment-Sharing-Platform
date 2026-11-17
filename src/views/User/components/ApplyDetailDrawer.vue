@@ -69,7 +69,7 @@ const timeline = computed(() => {
       state: cancelled ? 'idle' : rejected ? 'error' : approved ? 'done' : 'current'
     },
     {
-      title: '凭码取件',
+      title: '确认取件',
       desc: cancelled
         ? '申请已取消'
         : pickedUp
@@ -117,7 +117,7 @@ const timeline = computed(() => {
 
 const overdue = computed(
   () =>
-    props.record?.status === 'approved' &&
+    ['approved', 'returning'].includes(props.record?.status) &&
     props.record?.borrow_end &&
     props.record.borrow_end < today.value
 )
@@ -181,7 +181,12 @@ function close() {
           <span>{{ record.category }} · #{{ record.id }}</span>
         </div>
         <StatusPill
-          :status="record.status === 'approved' && record.borrow_end < today ? 'overdue' : record.status"
+          :status="
+            ['approved', 'returning'].includes(record.status) &&
+            record.borrow_end < today
+              ? 'overdue'
+              : record.status
+          "
         />
       </div>
 

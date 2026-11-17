@@ -182,7 +182,7 @@ const stockOption = computed(() => ({
       },
       emphasis: { label: { show: true } },
       data: [
-        { name: '已借出', value: overview.value.borrowedQty || 0 },
+        { name: '已占用', value: overview.value.borrowedQty || 0 },
         { name: '可借库存', value: overview.value.availableQty || 0 }
       ]
     }
@@ -353,7 +353,7 @@ onMounted(loadData)
       <div class="ops-copy">
         <span class="eyebrow">
           <i class="live-dot"></i>
-          OPERATIONS · {{ todayText }}
+          运营日报 · {{ todayText }}
         </span>
         <h1>今日运营概览</h1>
         <p>
@@ -402,7 +402,7 @@ onMounted(loadData)
           <template #icon><el-icon><Box /></el-icon></template>
         </StatCard>
 
-        <StatCard label="当前借出" :value="overview.borrowedQty || 0" unit="台" tone="cyan" :hint="`利用率 ${overview.utilizationRate || 0}%`" :spark="sparkApprovals">
+        <StatCard label="当前占用" :value="overview.borrowedQty || 0" unit="台" tone="cyan" :hint="`利用率 ${overview.utilizationRate || 0}%`" :spark="sparkApprovals">
           <template #icon><el-icon><RefreshLeft /></el-icon></template>
         </StatCard>
 
@@ -438,7 +438,7 @@ onMounted(loadData)
       <div class="card card-pad">
         <div class="card-head">
           <h3>库存结构</h3>
-          <span class="muted small">已借出 / 可借库存</span>
+          <span class="muted small">已占用 / 可借库存</span>
         </div>
         <AppSkeleton v-if="loading" type="chart" height="268px" />
         <BaseChart

@@ -138,7 +138,17 @@ function isReviewed(row) {
 }
 
 function displayStatus(row) {
-  return row.status === 'approved' && row.borrow_end < today ? 'overdue' : row.status
+  return ['approved', 'returning'].includes(row.status) && row.borrow_end < today
+    ? 'overdue'
+    : row.status
+}
+
+function canReturn(row) {
+  return (
+    row?.status === 'approved' &&
+    Boolean(row.picked_up_at) &&
+    row.borrow_start <= today
+  )
 }
 
 async function handleCancel(row) {
@@ -169,7 +179,7 @@ async function handleCancel(row) {
 async function handlePickup(row) {
   try {
     await ElMessageBox.confirm(
-      `请确认已凭取件码 ${row.pickup_code || '—'} 领取「${row.device_name}」。`,
+      `请确认已领取「${row.device_name}」（取件码 ${row.pickup_code || '—'} 仅作记录）。`,
       '确认取件',
       { confirmButtonText: '已取件', cancelButtonText: '取消', type: 'info' }
     )
@@ -293,7 +303,7 @@ onMounted(loadRecords)
       </button>
     </section>
 
-    <div class="card card-pad">
+    <div class="card card-pad fit-card">
       <div class="toolbar">
         <div class="tabs">
           <button
@@ -366,7 +376,7 @@ onMounted(loadRecords)
                   取消
                 </el-button>
                 <el-button
-                  v-else-if="row.status === 'approved'"
+                  v-else-if="canReturn(row)"
                   size="small"
                   type="primary"
                   plain
@@ -419,7 +429,7 @@ onMounted(loadRecords)
                 取消
               </el-button>
               <el-button
-                v-else-if="row.status === 'approved'"
+                v-else-if="canReturn(row)"
                 size="small"
                 type="primary"
                 plain

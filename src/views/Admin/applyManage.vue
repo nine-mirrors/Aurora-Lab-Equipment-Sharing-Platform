@@ -3,7 +3,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, MagicStick, Search } from '@element-plus/icons-vue'
-import { getReviewSuggestion } from '@/api/ai'
+import { streamReviewSuggestion } from '@/api/ai'
 import { auditBooking, auditExtension, getCancelledBookings, getExtensionPendingBookings, getPendingBookings, getRejectedBookings, getReturnedBookings, getReturningBookings, getReturnRejectedBookings, getUnreturnedBookings, returnAuditBooking } from '@/api/Admin/admin'
 import StatusPill from '@/components/common/StatusPill.vue'
 import AppSkeleton from '@/components/common/AppSkeleton.vue'
@@ -61,6 +61,8 @@ const tabs = [
 const statusMap = {
   pending: { text: '待审核', tone: 'warning' },
   'extension-pending': { text: '续借待审', tone: 'violet' },
+  approved: { text: '在借', tone: 'success' },
+  overdue: { text: '已逾期', tone: 'danger' },
   unreturned: { text: '在借', tone: 'success' },
   returning: { text: '归还中', tone: 'primary' },
   returned: { text: '已归还', tone: 'info' },
@@ -101,7 +103,8 @@ function todayKey() {
 function rowStatus(row) {
   if (!row) return activeTab.value
   if (row.status === 'approved' && row.extension_status === 'pending') return 'extension-pending'
-  if (row.status === 'approved' && row.borrow_end < todayKey()) return 'overdue'
+  if (row.status === 'approved' && row.return_reject_reason) return 'return-rejected'
+  if (['approved', 'returning'].includes(row.status) && row.borrow_end < todayKey()) return 'overdue'
   return row.status || activeTab.value
 }
 
@@ -121,6 +124,69 @@ function openDetail(row) {
   reviewBookingId.value = null
 }
 
+// 流式文本逐步解析：边生成边把已完成的段落填进结果
+function parseReviewPartial(text) {
+  const lines = String(text || '').split(/\r?\n/)
+  let conclusion = ''
+  let score = null
+  const reasons = []
+  const risks = []
+  let note = ''
+  let section = ''
+
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line) continue
+
+    if (/^结论\s*[:：]/.test(line)) {
+      conclusion = line.replace(/^结论\s*[:：]\s*/, '')
+      continue
+    }
+    if (/^分数\s*[:：]/.test(line)) {
+      const num = Number(line.replace(/[^\d]/g, ''))
+      if (Number.isFinite(num) && num > 0) score = Math.min(100, num)
+      continue
+    }
+    if (/^依据\s*[:：]?/.test(line)) {
+      section = 'reasons'
+      continue
+    }
+    if (/^风险\s*[:：]?/.test(line)) {
+      section = 'risks'
+      continue
+    }
+    if (/^建议\s*[:：]/.test(line)) {
+      note = line.replace(/^建议\s*[:：]\s*/, '')
+      section = 'note'
+      continue
+    }
+
+    const bullet = line.replace(/^[-•·*]\s*/, '')
+    if (section === 'reasons') reasons.push(bullet)
+    else if (section === 'risks' && bullet !== '无') risks.push(bullet)
+    else if (section === 'note') note = `${note}${note ? ' ' : ''}${bullet}`
+  }
+
+  if (!conclusion && !score && !reasons.length && !risks.length && !note) return null
+
+  const recommendation = /拒绝|不予/.test(conclusion)
+    ? 'reject'
+    : /人工|复核/.test(conclusion)
+      ? 'manual'
+      : /通过|批准/.test(conclusion)
+        ? 'approve'
+        : ''
+
+  return {
+    recommendation,
+    score,
+    summary: conclusion,
+    reasons,
+    risks,
+    suggested_note: note
+  }
+}
+
 async function generateReview(row = currentRow.value) {
   if (!row || reviewLoading.value) return
 
@@ -128,15 +194,37 @@ async function generateReview(row = currentRow.value) {
   reviewResult.value = null
   reviewBookingId.value = row.id
 
+  let raw = ''
+  let finished = false
+
   try {
-    const res = await getReviewSuggestion(row.id)
-    if (res.code !== 200) {
-      ElMessage.error(res.message || 'AI 审批建议生成失败')
-      return
-    }
-    reviewResult.value = res.data
+    await streamReviewSuggestion({
+      bookingId: row.id,
+      onEvent: event => {
+        if (event.type === 'delta') {
+          raw += event.content || ''
+          const partial = parseReviewPartial(raw)
+          if (partial) {
+            reviewResult.value = { ...partial, providerLabel: '极光 AI', notice: '' }
+          }
+          return
+        }
+
+        if (event.type === 'result' && event.data) {
+          finished = true
+          reviewResult.value = event.data
+          return
+        }
+
+        if (event.type === 'error') {
+          throw new Error(event.message || 'AI 审批建议生成失败')
+        }
+      }
+    })
+
+    if (!finished && !reviewResult.value) ElMessage.warning('建议生成中断，请重试')
   } catch (error) {
-    ElMessage.error(error?.response?.data?.message || 'AI 审批建议生成失败')
+    ElMessage.error(error?.message || 'AI 审批建议生成失败')
   } finally {
     reviewLoading.value = false
   }
@@ -406,18 +494,29 @@ async function handleExport() {
 
   exporting.value = true
   try {
-    // 导出当前分类 + 当前关键词的全量数据，而不是仅导出当前页
-    const res = await FETCHERS[activeTab.value]({
-      page: 1,
-      pageSize: 2000,
-      keyword: keyword.value.trim() || undefined
-    })
-    if (res.code !== 200) {
-      ElMessage.error(res.message || '导出失败')
-      return
+    // 导出当前分类 + 当前关键词的全量数据：按页拉取直到取完，避免超过单页上限时静默截断
+    const keywordParam = keyword.value.trim() || undefined
+    const pageSize = 1000
+    const list = []
+    let pageNo = 1
+    let totalCount = Infinity
+    while (list.length < totalCount && pageNo <= 100) {
+      const res = await FETCHERS[activeTab.value]({
+        page: pageNo,
+        pageSize,
+        keyword: keywordParam
+      })
+      if (res.code !== 200) {
+        ElMessage.error(res.message || '导出失败')
+        return
+      }
+      const batch = res.data?.list || []
+      totalCount = Number(res.data?.total || 0)
+      list.push(...batch)
+      if (!batch.length) break
+      pageNo += 1
     }
 
-    const list = res.data?.list || []
     const header = ['申请编号', '设备', '分类', '申请人', '借用开始', '借用结束', '申请时间', '状态', '取件码', '归还码', '用途']
     const exportRows = list.map(item => [
       item.id,
@@ -472,7 +571,7 @@ onMounted(loadAll)
   <div class="page-shell">
     <ApplyStatsGrid :counts="counts" :active-tab="activeTab" @select="switchTab" />
 
-    <div ref="listCard" class="card card-pad">
+    <div ref="listCard" class="card card-pad fit-card">
       <div class="toolbar">
         <div class="tabs" role="tablist" aria-label="申请状态">
           <button

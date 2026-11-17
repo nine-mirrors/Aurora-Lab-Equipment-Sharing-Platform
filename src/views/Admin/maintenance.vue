@@ -296,7 +296,7 @@ onMounted(loadData)
       </div>
     </div>
 
-    <div class="card card-pad">
+    <div class="card card-pad fit-card">
       <div class="card-head">
         <h3>
           {{ activeFilter?.label || '全部记录' }}

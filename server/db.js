@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { backfillDeviceImages } from './device-images.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DATA_DIR = path.join(__dirname, 'data')
@@ -16,6 +17,7 @@ export function getDB() {
     throw new Error('数据库未初始化，请执行 npm run seed')
   }
   db = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'))
+  if (backfillDeviceImages(db)) saveDB()
   return db
 }
 

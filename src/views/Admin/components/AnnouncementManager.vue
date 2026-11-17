@@ -2,13 +2,14 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { MagicStick, Plus } from '@element-plus/icons-vue'
 import {
   createAnnouncement,
   deleteAnnouncement,
   getAnnouncementList,
   updateAnnouncement
 } from '@/api/Admin/base'
+import { streamAnnouncement } from '@/api/ai'
 import AppSkeleton from '@/components/common/AppSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 
@@ -18,6 +19,8 @@ const list = ref([])
 const dialogVisible = ref(false)
 const saving = ref(false)
 const editingId = ref(null)
+const aiPrompt = ref('')
+const aiLoading = ref(false)
 
 const form = reactive({
   title: '',
@@ -54,8 +57,78 @@ async function load() {
 
 function openCreate() {
   editingId.value = null
+  aiPrompt.value = ''
   Object.assign(form, { title: '', content: '', level: 'info', is_active: true })
   dialogVisible.value = true
+}
+
+// 流式 JSON 还没闭合时，用正则先把已写出的字段读出来，边生成边回填
+function pickJsonString(text, key) {
+  const match = text.match(new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`))
+  if (!match) return ''
+  return match[1]
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, ' ')
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\')
+}
+
+function applyPartial(raw) {
+  const title = pickJsonString(raw, 'title')
+  const content = pickJsonString(raw, 'content')
+  const level = (raw.match(/"level"\s*:\s*"([a-z]*)/) || [])[1] || ''
+
+  if (title) form.title = title.slice(0, 60)
+  if (content) form.content = content.slice(0, 300)
+  if (['info', 'warning', 'important'].includes(level)) form.level = level
+}
+
+async function generateByAi() {
+  const prompt = aiPrompt.value.trim()
+  if (!prompt) {
+    ElMessage.warning('先用一句话描述公告要点')
+    return
+  }
+  if (aiLoading.value) return
+
+  aiLoading.value = true
+  let raw = ''
+  let finished = false
+
+  try {
+    await streamAnnouncement({
+      prompt,
+      onEvent: event => {
+        if (event.type === 'delta') {
+          raw += event.content || ''
+          applyPartial(raw)
+          return
+        }
+
+        if (event.type === 'result' && event.data) {
+          finished = true
+          const data = event.data
+          if (data.title) form.title = data.title
+          if (data.content) form.content = data.content
+          if (data.level) form.level = data.level
+
+          if (data.notice) ElMessage.warning(data.notice)
+          else ElMessage.success('已生成公告草稿，可继续修改')
+          return
+        }
+
+        if (event.type === 'error') {
+          throw new Error(event.message || '生成失败')
+        }
+      }
+    })
+
+    if (!finished) ElMessage.warning('生成中断，请重试')
+  } catch (error) {
+    ElMessage.error(error?.message || '生成失败，请稍后再试')
+  } finally {
+    aiLoading.value = false
+  }
 }
 
 function openEdit(row) {
@@ -206,6 +279,22 @@ onMounted(load)
       :title="editingId ? '编辑公告' : '发布公告'"
       width="560px"
     >
+      <div class="ai-draft">
+        <span class="ai-draft-icon"><el-icon><MagicStick /></el-icon></span>
+        <el-input
+          v-model="aiPrompt"
+          class="ai-draft-input"
+          maxlength="200"
+          clearable
+          placeholder="一句话描述要点，例如：下周三下午停电检修，暂停设备借用"
+          @keyup.enter="generateByAi"
+        />
+        <el-button type="primary" plain :loading="aiLoading" @click="generateByAi">
+          AI 生成
+        </el-button>
+      </div>
+      <p class="ai-tip">AI 会据此起草标题、级别与正文，填入后可继续手动修改。</p>
+
       <el-form label-position="top">
         <el-form-item label="公告标题" required>
           <el-input v-model="form.title" maxlength="60" show-word-limit placeholder="例如：实验室安全检查通知" />
@@ -271,5 +360,39 @@ onMounted(load)
 
 :deep(.el-table__row) {
   cursor: default;
+}
+
+.ai-draft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px dashed color-mix(in srgb, var(--primary) 28%, var(--border));
+  background: color-mix(in srgb, var(--primary) 5%, transparent);
+}
+
+.ai-draft-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-size: 14px;
+}
+
+.ai-draft-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ai-tip {
+  margin: 6px 0 16px;
+  font-size: 11.5px;
+  color: var(--text-3);
 }
 </style>

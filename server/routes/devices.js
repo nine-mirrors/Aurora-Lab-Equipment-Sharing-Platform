@@ -1,7 +1,14 @@
 import { Router } from 'express'
 import { getDB, saveDB, nextId } from '../db.js'
 import { requireAuth } from '../auth.js'
+import { categoryImage } from '../device-images.js'
 import { notify, audit } from '../notify.js'
+import {
+  currentStock,
+  dateKey,
+  peakReserved,
+  syncDeviceStock
+} from '../services/booking-service.js'
 
 const router = Router()
 
@@ -29,11 +36,17 @@ function ratingOf(db, deviceId) {
 }
 
 function decorate(db, device) {
-  return { ...device, ...ratingOf(db, device.id) }
+  return {
+    ...device,
+    available_qty: currentStock(device, db),
+    ...ratingOf(db, device.id)
+  }
 }
 
 router.get('/devices', requireAuth(), (req, res) => {
   const db = getDB()
+  // 借期跨天/过期未还时，先按日期口径把“当前在库”校准，再参与筛选与排序
+  if (syncDeviceStock(db)) saveDB()
   const { name, category, is_active, available, sort } = req.query
   const page = Math.max(1, toInt(req.query.page) || 1)
   const pageSize = Math.min(2000, Math.max(1, toInt(req.query.pageSize) || 10))
@@ -93,8 +106,8 @@ router.get('/devices/:id/availability', requireAuth(), (req, res) => {
   if (!device) return fail(res, '设备不存在', 404)
 
   const month = String(req.query.month || '').slice(0, 7)
-  const monthRe = /^\d{4}-\d{2}$/
-  const target = monthRe.test(month) ? month : new Date().toISOString().slice(0, 7)
+  const monthRe = /^\d{4}-(0[1-9]|1[0-2])$/
+  const target = monthRe.test(month) ? month : dateKey().slice(0, 7)
   const [year, monthIndex] = target.split('-').map(Number)
   const daysInMonth = new Date(year, monthIndex, 0).getDate()
   const total = Number(device.total_qty) || 0
@@ -122,7 +135,8 @@ router.get('/devices/:id/availability', requireAuth(), (req, res) => {
       date: key,
       reserved: activeList.length,
       pending,
-      remaining: Math.max(0, total - activeList.length)
+      // pending 提交即占用，日历剩余量必须一并扣除，避免显示可约但提交被拒
+      remaining: Math.max(0, total - activeList.length - pending)
     })
   }
 
@@ -290,19 +304,21 @@ router.patch('/admin/devices/:id/maintenance', requireAuth(['admin']), (req, res
 
 router.post('/admin/devices', requireAuth(['admin']), (req, res) => {
   const { name, category, description, total_qty, location, is_active, image } = req.body || {}
+  const deviceName = String(name || '').trim()
+  const deviceCategory = String(category || '').trim()
 
-  if (!name || !category) return fail(res, '设备名称和分类不能为空')
+  if (!deviceName || !deviceCategory) return fail(res, '设备名称和分类不能为空')
 
   const total = Math.max(0, toInt(total_qty) ?? 1)
   const db = getDB()
 
   const device = {
     id: nextId('devices'),
-    name: String(name).trim(),
-    category: String(category).trim(),
+    name: deviceName,
+    category: deviceCategory,
     description: description || '',
     location: location || '',
-    image: image || '',
+    image: image || categoryImage(deviceCategory),
     total_qty: total,
     available_qty: total,
     is_active: is_active === undefined ? 1 : Number(is_active) ? 1 : 0,
@@ -339,14 +355,36 @@ router.post('/admin/devices', requireAuth(['admin']), (req, res) => {
 })
 
 router.put('/admin/devices/:id', requireAuth(['admin']), (req, res) => {
-  const device = getDB().devices.find(item => item.id === Number(req.params.id))
+  const db = getDB()
+  const device = db.devices.find(item => item.id === Number(req.params.id))
   if (!device) return fail(res, '设备不存在', 404)
 
   const { name, category, description, total_qty, location, is_active, image } = req.body || {}
-  const borrowed = Math.max(0, Number(device.total_qty) - Number(device.available_qty))
+  // 总台数不能低于任意借期内的占用峰值，未来预约也要计入校验
+  const borrowed = peakReserved(db, device.id)
 
-  if (name) device.name = String(name).trim()
-  if (category) device.category = String(category).trim()
+  if (name !== undefined) {
+    const value = String(name).trim()
+    if (!value) return fail(res, '设备名称不能为空')
+    device.name = value
+  }
+  if (category !== undefined) {
+    const value = String(category).trim()
+    if (!value) return fail(res, '设备分类不能为空')
+    device.category = value
+    // 与新增设备保持一致：改到新分类时补建分类，避免设备脱离分类列表
+    if (!db.categories.some(item => item.name === value)) {
+      db.categories.push({
+        id: nextId('categories'),
+        name: value,
+        code: `C${Date.now().toString().slice(-5)}`,
+        description: `${value}分类`,
+        sort_order: db.categories.length + 1,
+        is_active: true,
+        created_at: new Date().toISOString()
+      })
+    }
+  }
   if (description !== undefined) device.description = description
   if (location !== undefined) device.location = location
   if (image !== undefined) device.image = image
@@ -355,10 +393,10 @@ router.put('/admin/devices/:id', requireAuth(['admin']), (req, res) => {
   if (total_qty !== undefined) {
     const total = Math.max(0, toInt(total_qty) ?? device.total_qty)
     if (total < borrowed) {
-      return fail(res, `该设备当前借出 ${borrowed} 台，总数不能小于借出数量`)
+      return fail(res, `该设备在借期内最多占用 ${borrowed} 台，总数不能小于占用数量`)
     }
     device.total_qty = total
-    device.available_qty = total - borrowed
+    device.available_qty = currentStock(device, db, dateKey())
   }
 
   device.updated_at = new Date().toISOString()

@@ -67,6 +67,13 @@ export function verifyToken(token = '') {
   }
 }
 
+export function maskName(name = '') {
+  const text = String(name || '').trim()
+  if (!text) return '已注销用户'
+  if (text.includes('*')) return text
+  return text.slice(0, 1) + '*'.repeat(Math.max(1, text.length - 1))
+}
+
 export function publicUser(user) {
   if (!user) return null
   return {
@@ -81,6 +88,8 @@ export function publicUser(user) {
     blacklisted: Boolean(user.blacklisted),
     blacklist_reason: user.blacklist_reason || '',
     blacklisted_at: user.blacklisted_at || null,
+    deleted: Boolean(user.deleted_at),
+    deleted_at: user.deleted_at || null,
     created_at: user.created_at
   }
 }
@@ -107,6 +116,9 @@ export function requireAuth(roles = null) {
     if (!user) {
       return res.status(401).json({ code: 401, message: '登录状态已失效，请重新登录' })
     }
+    if (user.deleted_at) {
+      return res.status(401).json({ code: 401, message: '该账号已注销，无法继续操作' })
+    }
 
     if (roles && !roles.includes(user.role)) {
       return res.status(403).json({ code: 403, message: '没有该操作的权限' })
@@ -125,6 +137,9 @@ export function requireNotBlacklisted(req, res, next) {
   const user = req.user || userFromRequest(req).user
   if (!user) {
     return res.status(401).json({ code: 401, message: '登录状态已失效，请重新登录' })
+  }
+  if (user.deleted_at) {
+    return res.status(401).json({ code: 401, message: '该账号已注销，无法继续操作' })
   }
   if (user.blacklisted) {
     return res.status(403).json({

@@ -35,7 +35,7 @@ export const extendBooking = (id, data) => {
   })
 }
 
-// 确认取件（校验取件码）
+// 确认取件（取件码由抽屉自动带入，仅作记录）
 export const confirmPickup = (id, code) => {
   return request({
     url: `/api/bookings/${id}/pickup`,

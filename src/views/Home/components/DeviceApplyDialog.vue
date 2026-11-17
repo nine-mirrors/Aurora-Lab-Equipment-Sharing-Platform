@@ -172,7 +172,7 @@ function showAgreement() {
   ElMessageBox.alert(
     [
       '1. 借用前请确认设备状态与配件齐全，按约定时间取件与归还。',
-      '2. 单次借用最长 90 天，可申请续借，续借需管理员审核。',
+      `2. 单次借用最长 ${rules.value.maxBorrowDays} 天，可申请续借，续借需管理员审核。`,
       '3. 逾期未还会影响个人信用分，并暂停新的借用申请。',
       '4. 设备损坏或丢失需按实验室规定进行赔偿。',
       '5. 归还时请凭归还码交给管理员核验，完成闭环。'
@@ -337,7 +337,7 @@ async function submit() {
 
     <div class="apply-tip">
       <el-icon><InfoFilled /></el-icon>
-      <span>提交后需等待管理员审核。审核通过后会生成 6 位取件码，请凭码到实验室取件。</span>
+      <span>提交后即占用该设备库存，等待管理员审核。审核通过后会生成 6 位取件码，可在申请详情中确认取件。</span>
     </div>
 
     <template #footer>

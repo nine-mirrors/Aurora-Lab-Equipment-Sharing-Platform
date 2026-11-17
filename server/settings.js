@@ -9,8 +9,11 @@ export function getSetting(db, key, fallback = '') {
 }
 
 export function getNumberSetting(db, key, fallback) {
-  const value = Number(getSetting(db, key, fallback))
-  return Number.isFinite(value) && value !== 0 ? value : fallback
+  const raw = String(getSetting(db, key, fallback) ?? '').trim()
+  if (!raw) return fallback
+  const value = Number(raw)
+  // 0 是合法配置值（如“仅当天可预约”“逾期不扣分”），不能当作未配置回落默认值
+  return Number.isFinite(value) ? value : fallback
 }
 
 export function getBoolSetting(db, key, fallback = true) {

@@ -1,22 +1,62 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterView, useRoute } from 'vue-router'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import BrandMark from '@/components/common/BrandMark.vue'
 import ParticleField from '@/components/common/ParticleField.vue'
 import { useUserStore } from '@/stores/useUserStore'
+import { getOverview } from '@/api/stats'
+import { useDismissibleNotice } from '@/composables/useDismissibleNotice'
 
 const route = useRoute()
 const userStore = useUserStore()
+
+// 学生端统一使用整页滚动，卡片高度随内容撑开
+const FIT_ROUTES = new Set()
+const isFitView = computed(() => FIT_ROUTES.has(route.path))
 
 const isBlacklisted = computed(() => Boolean(userStore.userInfo?.blacklisted))
 const blacklistReason = computed(
   () => userStore.userInfo?.blacklist_reason || '请联系实验室管理员了解详情'
 )
+
+// 信用受限提示：按用户记住关闭状态，信用分 / 逾期数变化后重新提示
+const overdueCount = ref(0)
+const noticeKey = computed(() =>
+  userStore.userInfo?.id ? `credit-restriction:${userStore.userInfo.id}` : ''
+)
+const noticeFingerprint = computed(() => {
+  const user = userStore.userInfo || {}
+  return [
+    user.blacklisted ? 1 : 0,
+    user.credit_score ?? '',
+    overdueCount.value,
+    user.blacklisted_at || ''
+  ].join('|')
+})
+const { dismissed: restrictionDismissed, dismiss: dismissRestriction } =
+  useDismissibleNotice(noticeKey, noticeFingerprint)
+
+watch(
+  isBlacklisted,
+  async value => {
+    if (!value) {
+      overdueCount.value = 0
+      return
+    }
+    try {
+      const res = await getOverview()
+      overdueCount.value = Number(res?.data?.mine?.overdue) || 0
+    } catch {
+      overdueCount.value = 0
+    }
+  },
+  { immediate: true }
+)
 </script>
 
 <template>
-  <div class="student-layout">
+  <div class="student-layout" :class="{ 'fit-view': isFitView }">
     <div class="layout-aurora" aria-hidden="true">
       <span class="glow glow-a"></span>
       <span class="glow glow-b"></span>
@@ -27,13 +67,24 @@ const blacklistReason = computed(
     <AppHeader />
 
     <main id="main-content" class="layout-main" tabindex="-1">
-      <div v-if="isBlacklisted" class="blacklist-banner">
+      <div v-if="isBlacklisted && !restrictionDismissed" class="blacklist-banner">
         <span class="banner-icon"><el-icon><WarningFilled /></el-icon></span>
         <div class="banner-copy">
           <strong>账号借用权限已受限</strong>
           <span>{{ blacklistReason }}。你仍可查看设备与历史记录，但无法提交新的借用或续借申请。</span>
         </div>
-        <router-link to="/student/profile" class="banner-link">查看详情</router-link>
+        <div class="banner-actions">
+          <router-link to="/student/profile" class="banner-link">查看详情</router-link>
+          <button type="button" class="banner-dismiss" @click="dismissRestriction">我知道了</button>
+          <button
+            type="button"
+            class="banner-close"
+            aria-label="关闭信用受限提示"
+            @click="dismissRestriction"
+          >
+            <el-icon><Close /></el-icon>
+          </button>
+        </div>
       </div>
 
       <div class="route-stage">
@@ -125,7 +176,47 @@ const blacklistReason = computed(
 
 .layout-main {
   flex: 1;
-  min-height: calc(100vh - var(--header-h));
+  /* 不再强制 main 撑满整屏，避免叠加页脚后总高度超出视口产生整页滚动 */
+}
+
+/* 整屏模式：内容区固定为视口高度，页面级不出现滚动条 */
+.student-layout.fit-view {
+  height: 100vh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.student-layout.fit-view .layout-main {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.student-layout.fit-view .route-stage {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.student-layout.fit-view .blacklist-banner {
+  flex: none;
+}
+
+.student-layout.fit-view .app-footer {
+  flex: none;
+}
+
+@media (max-width: 820px) {
+  /* 小屏内容无法压缩，恢复自然滚动 */
+  .student-layout.fit-view {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  .student-layout.fit-view .route-stage {
+    flex: 0 1 auto;
+  }
 }
 
 .blacklist-banner {
@@ -188,6 +279,45 @@ const blacklistReason = computed(
 
 .banner-link:hover {
   background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+
+.banner-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.banner-dismiss,
+.banner-close {
+  flex: none;
+  color: var(--text-2);
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.banner-dismiss {
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 11.5px;
+}
+
+.banner-dismiss:hover,
+.banner-close:hover {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 20%, transparent);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+
+.banner-close {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  font-size: 13px;
 }
 
 .app-footer {
@@ -275,6 +405,20 @@ const blacklistReason = computed(
     min-height: 40px;
     display: inline-flex;
     align-items: center;
+  }
+
+  .blacklist-banner {
+    flex-wrap: wrap;
+  }
+
+  .banner-actions {
+    margin-left: auto;
+  }
+
+  .banner-dismiss,
+  .banner-close {
+    min-height: 40px;
+    min-width: 40px;
   }
 }
 </style>

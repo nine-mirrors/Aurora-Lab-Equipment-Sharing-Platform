@@ -146,6 +146,10 @@
   flex-wrap: wrap;
 }
 
+.search-input {
+  width: 260px;
+}
+
 .chip-row {
   display: flex;
   flex-wrap: wrap;

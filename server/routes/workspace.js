@@ -16,7 +16,8 @@ router.get('/settings/public', requireAuth(), (req, res) => {
   ok(res, {
     max_borrow_days: getNumberSetting(db, 'max_borrow_days', 90),
     max_renew_days: getNumberSetting(db, 'max_renew_days', 30),
-    booking_advance_days: getNumberSetting(db, 'booking_advance_days', 30)
+    booking_advance_days: getNumberSetting(db, 'booking_advance_days', 30),
+    max_active_bookings: getNumberSetting(db, 'max_active_bookings', 3)
   })
 })
 
@@ -52,6 +53,16 @@ router.patch('/notifications/read-all', requireAuth(), (req, res) => {
 
   saveDB()
   ok(res, { count }, '已全部标记为已读')
+})
+
+router.delete('/notifications', requireAuth(), (req, res) => {
+  const db = getDB()
+  const before = (db.notifications || []).length
+  db.notifications = (db.notifications || []).filter(
+    item => item.user_id !== req.user.id
+  )
+  saveDB()
+  ok(res, { count: before - db.notifications.length }, '已清空全部通知')
 })
 
 router.patch('/notifications/:id/read', requireAuth(), (req, res) => {

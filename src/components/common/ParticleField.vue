@@ -122,14 +122,7 @@ onMounted(() => {
   window.addEventListener('mousemove', onPointerMove, { passive: true })
   document.addEventListener('visibilitychange', onVisibility)
 
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (reduce) {
-    draw()
-    cancelAnimationFrame(frame)
-    frame = null
-  } else {
-    frame = requestAnimationFrame(draw)
-  }
+  frame = requestAnimationFrame(draw)
 })
 
 onBeforeUnmount(() => {

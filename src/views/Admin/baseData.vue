@@ -27,7 +27,7 @@ function handleTabKey(event, index) {
 
 <template>
   <div class="page-shell">
-    <div class="card card-pad base-card">
+    <div class="card card-pad base-card fit-card">
       <div class="tabs" role="tablist" aria-label="基础数据分类">
         <button
           v-for="(tab, index) in tabs"
@@ -49,6 +49,7 @@ function handleTabKey(event, index) {
 
       <div
         :id="`base-panel-${activeTab}`"
+        class="fit-scroll"
         role="tabpanel"
         :aria-labelledby="`base-tab-${activeTab}`"
         tabindex="0"
@@ -64,7 +65,7 @@ function handleTabKey(event, index) {
 
 <style scoped>
 .base-card {
-  min-height: 520px;
+  min-height: 0;
 }
 
 .tabs {

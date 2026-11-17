@@ -1,4 +1,10 @@
 /* ---------- 欢迎区 ---------- */
+/* 分段间距向卡片内边距（22px）看齐，避免图表与下一排标题贴得太近 */
+.page-shell > .stat-grid,
+.page-shell > .grid-2 {
+  margin-bottom: 24px;
+}
+
 .hero {
   position: relative;
   display: flex;

@@ -22,6 +22,13 @@ export const markAllNotificationsRead = () => {
   })
 }
 
+export const clearNotifications = () => {
+  return request({
+    url: '/api/notifications',
+    method: 'delete'
+  })
+}
+
 export const getAnnouncements = () => {
   return request({
     url: '/api/announcements',

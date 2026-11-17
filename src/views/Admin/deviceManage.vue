@@ -8,6 +8,7 @@ import { offDevice } from '@/api/Admin/add'
 import { setDeviceMaintenance } from '@/api/Admin/admin'
 import { getEnabledCategoryList } from '@/api/category'
 import AppSkeleton from '@/components/common/AppSkeleton.vue'
+import DeviceThumb from '@/components/common/DeviceThumb.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import DeviceFormDialog from './components/DeviceFormDialog.vue'
 import { useDebounce } from '@/composables/useDebounce'
@@ -370,7 +371,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div ref="listCard" class="card card-pad">
+    <div ref="listCard" class="card card-pad fit-card">
       <div class="toolbar">
         <div class="card-head">
           <h3>设备清单<span class="sub">共 {{ total }} 条</span></h3>
@@ -403,10 +404,15 @@ onMounted(async () => {
           <el-table-column label="设备名称" min-width="166">
             <template #default="{ row }">
               <div class="device-cell">
-                <span class="device-initial">{{ (row.category || '设').slice(0, 1) }}</span>
+                <span class="device-initial">
+                  <DeviceThumb :category="row.category" :image="row.image" />
+                </span>
                 <div>
                   <strong>{{ row.name }}</strong>
-                  <span>{{ row.location || '未设置存放位置' }}</span>
+                  <span>
+                    {{ row.location || '未设置存放位置' }}
+                    <em v-if="row.image" class="ai-flag" title="AI 生成示意图，非实拍">AI 图</em>
+                  </span>
                 </div>
               </div>
             </template>

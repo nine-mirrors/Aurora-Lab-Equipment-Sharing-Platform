@@ -211,13 +211,4 @@ p {
   color: var(--text-3);
   opacity: 0.7;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .code,
-  .ring,
-  .floating,
-  .error-aurora {
-    animation: none;
-  }
-}
 </style>

@@ -27,6 +27,14 @@ const NUMBER_SETTINGS = [
   'max_renew_days',
   'booking_advance_days'
 ]
+// 数字设置的合法区间：天数/条数必须为正整数，提前预约允许 0 天，逾期扣分只能是 0 或负数
+const NUMBER_RULES = {
+  max_borrow_days: { min: 1, max: 365, label: '单次借用最长天数需在 1-365 之间' },
+  max_active_bookings: { min: 1, max: 20, label: '同时进行中的申请上限需在 1-20 之间' },
+  max_renew_days: { min: 1, max: 365, label: '单次续借最长天数需在 1-365 之间' },
+  booking_advance_days: { min: 0, max: 365, label: '提前预约天数需在 0-365 之间' },
+  overdue_penalty: { min: -100, max: 0, label: '逾期扣分需在 -100 到 0 之间' }
+}
 
 // ---------- 公告 ----------
 router.get('/admin/announcements', admin, (req, res) => {
@@ -333,8 +341,13 @@ router.put('/admin/settings/:key', admin, (req, res) => {
     }
     value = ['1', 'true'].includes(value.toLowerCase()) ? '1' : '0'
   } else if (NUMBER_SETTINGS.includes(record.key)) {
-    if (!Number.isFinite(Number(value))) return fail(res, '数字设置必须是有效数字')
-    value = String(Number(value))
+    const rule = NUMBER_RULES[record.key]
+    const num = Number(value)
+    if (!Number.isFinite(num) || !Number.isInteger(num)) {
+      return fail(res, '数字设置必须是整数')
+    }
+    if (rule && (num < rule.min || num > rule.max)) return fail(res, rule.label)
+    value = String(num)
   } else if (!value) {
     return fail(res, '设置值不能为空')
   }

@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { getDB, saveDB, nextId } from '../db.js'
 import { requireAuth } from '../auth.js'
+import { currentStock } from '../services/booking-service.js'
 
 const router = Router()
 
@@ -20,7 +21,7 @@ router.get('/favorites', requireAuth(), (req, res) => {
       name: item.name,
       category: item.category,
       image: item.image || '',
-      available_qty: item.available_qty,
+      available_qty: currentStock(item, db),
       total_qty: item.total_qty,
       is_active: item.is_active
     }))

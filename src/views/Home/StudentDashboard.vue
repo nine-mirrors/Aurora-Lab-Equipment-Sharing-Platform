@@ -64,7 +64,7 @@ function dayGap(target) {
 const dueReminders = computed(() => {
   if (!notifyEnabled.value) return []
   return allBookings.value
-    .filter(item => item.status === 'approved' && item.borrow_end)
+    .filter(item => ['approved', 'returning'].includes(item.status) && item.borrow_end)
     .map(item => ({ ...item, daysLeft: dayGap(item.borrow_end) }))
     .filter(item => item.daysLeft !== null && item.daysLeft <= DUE_WINDOW_DAYS)
     .sort((a, b) => a.daysLeft - b.daysLeft)

@@ -1,14 +1,11 @@
 /**
  * v-tilt：鼠标驱动的轻量 3D 倾斜
- * 仅在精细指针设备且未开启“减少动态效果”时生效。
+ * 仅在精细指针设备上生效。
  */
 const store = new WeakMap()
 
 function canUse() {
-  return (
-    window.matchMedia('(pointer: fine)').matches &&
-    !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
+  return window.matchMedia('(pointer: fine)').matches
 }
 
 export default {

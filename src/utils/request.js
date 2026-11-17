@@ -9,6 +9,7 @@ const service = axios.create({
 
 const whiteList = [
   '/api/auth/login',
+  '/api/auth/login-by-code',
   '/api/auth/register',
   '/api/auth/send-email-code',
   '/api/auth/forget-password'

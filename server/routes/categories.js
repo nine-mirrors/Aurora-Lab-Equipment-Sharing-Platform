@@ -24,16 +24,17 @@ router.get('/categories', requireAuth(), (req, res) => {
 
 router.post('/admin/categories', requireAuth(['admin']), (req, res) => {
   const { name, code, description, sort_order, is_active } = req.body || {}
-  if (!name) return fail(res, '分类名称不能为空')
+  const nextName = String(name || '').trim()
+  if (!nextName) return fail(res, '分类名称不能为空')
 
   const db = getDB()
-  if (db.categories.some(item => item.name === String(name).trim())) {
+  if (db.categories.some(item => String(item.name).trim().toLowerCase() === nextName.toLowerCase())) {
     return fail(res, '该分类已存在', 409)
   }
 
   const category = {
     id: nextId('categories'),
-    name: String(name).trim(),
+    name: nextName,
     code: code || `C${Date.now().toString().slice(-5)}`,
     description: description || '',
     sort_order: Number(sort_order) || db.categories.length + 1,
@@ -47,11 +48,34 @@ router.post('/admin/categories', requireAuth(['admin']), (req, res) => {
 })
 
 router.put('/admin/categories/:id', requireAuth(['admin']), (req, res) => {
-  const category = getDB().categories.find(item => item.id === Number(req.params.id))
+  const db = getDB()
+  const category = db.categories.find(item => item.id === Number(req.params.id))
   if (!category) return fail(res, '分类不存在', 404)
 
   const { name, description, sort_order, is_active } = req.body || {}
-  if (name) category.name = String(name).trim()
+  const oldName = category.name
+
+  if (name !== undefined) {
+    const nextName = String(name).trim()
+    if (!nextName) return fail(res, '分类名称不能为空')
+    const duplicated = db.categories.some(
+      item => item.id !== category.id && String(item.name).trim().toLowerCase() === nextName.toLowerCase()
+    )
+    if (duplicated) return fail(res, '该分类已存在', 409)
+    category.name = nextName
+    // 分类改名后同步设备及历史记录中的分类展示，避免筛选空、统计口径分裂
+    if (nextName !== oldName) {
+      db.devices.forEach(item => {
+        if (item.category === oldName) item.category = nextName
+      })
+      db.bookings.forEach(item => {
+        if (item.category === oldName) item.category = nextName
+      })
+      db.maintenance.forEach(item => {
+        if (item.category === oldName) item.category = nextName
+      })
+    }
+  }
   if (description !== undefined) category.description = description
   if (sort_order !== undefined) category.sort_order = Number(sort_order)
   if (is_active !== undefined) category.is_active = Boolean(is_active)

@@ -28,7 +28,7 @@ export default defineConfig({
     proxy: {
       // 本地自研后端（端口被占用时可用 LAB_API_TARGET 覆盖）
       '/api': {
-        target: process.env.LAB_API_TARGET || 'http://localhost:3000',
+        target: process.env.LAB_API_TARGET || 'http://localhost:3100',
         changeOrigin: true
       }
     }
