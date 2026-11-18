@@ -39,14 +39,6 @@ const commands = computed(() => {
       ]
 
   base.push({
-    key: 'nav-design',
-    title: '设计系统',
-    desc: 'VERDANT LAB 专属组件、配色与光标规范',
-    icon: 'Brush',
-    action: () => router.push('/design')
-  })
-
-  base.push({
     key: 'act-theme',
     title: ui.isDark ? '切换到浅色模式' : '切换到深色模式',
     desc: '切换全局主题外观',

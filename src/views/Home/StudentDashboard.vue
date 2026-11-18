@@ -115,11 +115,15 @@ const notices = computed(() =>
       day: valid ? String(date.getDate()).padStart(2, '0') : '--',
       month: valid ? `${date.getMonth() + 1}月` : '',
       tag: LEVEL_TAG[item.level] || '公告',
-      title: item.title,
-      text: item.content
+      title: item.title || '未命名公告',
+      text: String(item.content || '').trim() || '该公告暂无正文内容，点击查看详情'
     }
   })
 )
+
+function openAnnouncement(id) {
+  router.push(`/announcements/${id}`)
+}
 
 const chartTheme = computed(() => ({
   text: ui.isDark ? '#9db3a4' : '#7e9487',
@@ -650,7 +654,17 @@ onMounted(loadData)
         </div>
 
         <div v-else-if="notices.length" class="notice-list">
-          <article v-for="item in notices" :key="item.id" class="notice-item">
+          <article
+            v-for="item in notices"
+            :key="item.id"
+            class="notice-item"
+            role="button"
+            tabindex="0"
+            :aria-label="`查看公告：${item.title}`"
+            @click="openAnnouncement(item.id)"
+            @keydown.enter.prevent="openAnnouncement(item.id)"
+            @keydown.space.prevent="openAnnouncement(item.id)"
+          >
             <div class="notice-date">
               <b>{{ item.day }}</b>
               <span>{{ item.month }}</span>
@@ -662,6 +676,7 @@ onMounted(loadData)
               </div>
               <p>{{ item.text }}</p>
             </div>
+            <el-icon class="notice-arrow"><ArrowRight /></el-icon>
           </article>
         </div>
 

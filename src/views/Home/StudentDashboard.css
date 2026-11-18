@@ -532,11 +532,32 @@
   padding: 10px 8px;
   margin: 0 -8px;
   border-radius: 10px;
+  cursor: pointer;
   transition: background-color var(--dur-fast) ease;
 }
 
-.notice-item:hover {
+.notice-item:hover,
+.notice-item:focus-visible {
   background: var(--bg-subtle);
+}
+
+.notice-item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  outline-offset: 2px;
+}
+
+.notice-arrow {
+  flex: none;
+  align-self: center;
+  font-size: 13px;
+  color: var(--text-3);
+  transition: color var(--dur-fast) ease, transform var(--dur-fast) ease;
+}
+
+.notice-item:hover .notice-arrow,
+.notice-item:focus-visible .notice-arrow {
+  color: var(--primary);
+  transform: translateX(2px);
 }
 
 .notice-date {

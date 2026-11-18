@@ -55,6 +55,36 @@ const routes = [
         name: 'student-profile',
         component: () => import('../views/User/studentProfile.vue'),
         meta: { title: '个人中心', role: ['student'] }
+      },
+      {
+        path: 'announcements/:id',
+        name: 'announcement-detail',
+        component: () => import('../views/Home/AnnouncementDetail.vue'),
+        meta: { title: '公告详情', role: ['student'] }
+      },
+      {
+        path: 'about',
+        name: 'about',
+        component: () => import('../views/Info/InfoPage.vue'),
+        meta: { title: '关于平台', role: ['student'], infoKey: 'about' }
+      },
+      {
+        path: 'help',
+        name: 'help',
+        component: () => import('../views/Info/InfoPage.vue'),
+        meta: { title: '使用帮助', role: ['student'], infoKey: 'help' }
+      },
+      {
+        path: 'rules',
+        name: 'rules',
+        component: () => import('../views/Info/InfoPage.vue'),
+        meta: { title: '借用规则', role: ['student'], infoKey: 'rules' }
+      },
+      {
+        path: 'privacy',
+        name: 'privacy',
+        component: () => import('../views/Info/InfoPage.vue'),
+        meta: { title: '隐私政策', role: ['student'], infoKey: 'privacy' }
       }
     ]
   },
@@ -119,10 +149,8 @@ const routes = [
     ]
   },
   {
-    path: '/design',
-    name: 'design-system',
-    component: () => import('../views/Design/DesignSystem.vue'),
-    meta: { public: true, standalone: true, title: '设计系统' }
+    path: '/profile',
+    redirect: '/student/profile'
   },
   {
     path: '/403',

@@ -103,10 +103,10 @@ watch(
           <span>极光 · 实验室设备共享平台</span>
         </div>
         <div class="footer-links">
-          <a href="#help">使用帮助</a>
-          <a href="#rules">借用规则</a>
-          <router-link to="/design">设计系统</router-link>
-          <a href="#privacy">隐私政策</a>
+          <router-link to="/about">关于平台</router-link>
+          <router-link to="/help">使用帮助</router-link>
+          <router-link to="/rules">借用规则</router-link>
+          <router-link to="/privacy">隐私政策</router-link>
         </div>
         <div class="footer-meta">
           <span class="status-dot">平台运行正常</span>
