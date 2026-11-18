@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { DataLine, Key, Lock, Message, User } from '@element-plus/icons-vue'
 import { login, loginByCode, sendLoginEmailCode } from '@/api/user'
+import { getPublicStats } from '@/api/stats'
 import { useUserStore } from '@/stores/useUserStore'
 import BrandMark from '@/components/common/BrandMark.vue'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
@@ -70,11 +71,11 @@ const features = [
   { title: '数据驱动调度', text: '借用趋势与利用率看板辅助决策' }
 ]
 
-const stats = [
-  { value: '88', label: '台在册设备' },
-  { value: '14', label: '类实验仪器' },
-  { value: '160', label: '条借用记录' }
-]
+const stats = ref([
+  { value: '—', label: '台在册设备' },
+  { value: '—', label: '类实验仪器' },
+  { value: '—', label: '条借用记录' }
+])
 
 const brandStyle = computed(() => ({
   transform: `translate3d(${parallax.x}px, ${parallax.y}px, 0)`
@@ -255,9 +256,24 @@ function handleSubmit() {
   return mode.value === 'password' ? handleLogin() : handleCodeLogin()
 }
 
+async function loadStats() {
+  try {
+    const res = await getPublicStats()
+    if (res.code !== 200 || !res.data) return
+    stats.value = [
+      { value: String(res.data.deviceCount ?? '—'), label: '台在册设备' },
+      { value: String(res.data.categoryCount ?? '—'), label: '类实验仪器' },
+      { value: String(res.data.bookingCount ?? '—'), label: '条借用记录' }
+    ]
+  } catch {
+    // 统计失败不阻塞登录页展示
+  }
+}
+
 onMounted(() => {
   const saved = localStorage.getItem(REMEMBER_KEY)
   if (saved) form.account = saved
+  loadStats()
 })
 
 onBeforeUnmount(() => {

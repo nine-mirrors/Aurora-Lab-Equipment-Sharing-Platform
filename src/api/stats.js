@@ -1,5 +1,13 @@
 import request from '@/utils/request'
 
+// 登录页展示用的公开聚合数量（无需登录）
+export const getPublicStats = () => {
+  return request({
+    url: '/api/stats/public',
+    method: 'get'
+  })
+}
+
 // 平台概览指标
 export const getOverview = () => {
   return request({

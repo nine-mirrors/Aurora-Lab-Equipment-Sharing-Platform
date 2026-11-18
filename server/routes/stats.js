@@ -24,6 +24,17 @@ function sum(list, key) {
   return list.reduce((total, item) => total + Number(item[key] || 0), 0)
 }
 
+// 登录页展示用：仅公开聚合数量，不暴露任何明细
+router.get('/public', (req, res) => {
+  const db = getDB()
+  const devices = db.devices.filter(item => Number(item.is_active))
+  ok(res, {
+    deviceCount: devices.length,
+    categoryCount: new Set(devices.map(item => item.category).filter(Boolean)).size,
+    bookingCount: db.bookings.length
+  })
+})
+
 router.get('/overview', requireAuth(), (req, res) => {
   const db = getDB()
   const today = dayKey(Date.now())
