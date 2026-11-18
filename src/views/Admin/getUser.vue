@@ -2,11 +2,12 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search } from '@element-plus/icons-vue'
+import { Download, Search } from '@element-plus/icons-vue'
 import { blacklistUser, deleteUserByAdmin, getUserList, getUserStats } from '@/api/Admin/admin'
 import AppSkeleton from '@/components/common/AppSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useDebounce } from '@/composables/useDebounce'
+import { csvFilename, downloadCsv } from '@/utils/csv'
 import { formatDate } from '@/utils/date'
 
 const loading = ref(true)
@@ -19,6 +20,7 @@ const keyword = ref('')
 const deletingId = ref(null)
 const blacklistingId = ref(null)
 const roleFilter = ref('all')
+const exporting = ref(false)
 let requestSeq = 0
 
 const tabs = [
@@ -93,6 +95,59 @@ async function loadUsers() {
 
 async function refreshAll() {
   await Promise.all([loadUsers(), loadStats()])
+}
+
+async function exportUsers() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const params = {
+      keyword: keyword.value.trim() || undefined
+    }
+    if (roleFilter.value === 'student' || roleFilter.value === 'admin') params.role = roleFilter.value
+    if (roleFilter.value === 'blacklist') params.blacklisted = '1'
+
+    // 导出当前角色标签 + 关键词下的全量用户：按页拉取直到取完，避免超过单页上限时静默截断
+    const pageSize = 500
+    const list = []
+    let pageNo = 1
+    let totalCount = Infinity
+    while (list.length < totalCount && pageNo <= 100) {
+      const res = await getUserList({ ...params, page: pageNo, pageSize })
+      if (res.code !== 200) throw new Error(res.message || '导出失败')
+      const batch = res.data?.list || []
+      totalCount = Number(res.data?.total || 0)
+      list.push(...batch)
+      if (!batch.length) break
+      pageNo += 1
+    }
+
+    if (!list.length) {
+      ElMessage.warning('当前筛选条件下没有可导出的数据')
+      return
+    }
+
+    downloadCsv(
+      csvFilename('用户清单'),
+      ['用户ID', '账号', '姓名', '角色', '邮箱', '手机号', '账号状态', '信用分', '注册时间'],
+      list.map(item => [
+        item.id,
+        item.account,
+        item.name || '',
+        roleText(item.role),
+        item.email || '',
+        item.phone || '',
+        item.deleted ? '已注销' : item.blacklisted ? '已拉黑' : '正常',
+        item.credit_score ?? '',
+        formatDate(item.created_at)
+      ])
+    )
+    ElMessage.success(`已导出 ${list.length} 条用户数据`)
+  } catch {
+    ElMessage.error('导出失败，请稍后重试')
+  } finally {
+    exporting.value = false
+  }
 }
 
 const debouncedSearch = useDebounce(() => {
@@ -265,6 +320,8 @@ onMounted(() => {
           @keyup.enter="handleSearchNow"
           @clear="handleSearchNow"
         />
+
+        <el-button :icon="Download" :loading="exporting" @click="exportUsers">导出</el-button>
       </div>
 
       <AppSkeleton v-if="loading" type="table" :rows="7" />
@@ -302,9 +359,9 @@ onMounted(() => {
             </template>
           </el-table-column>
 
-          <el-table-column label="邮箱" min-width="144" show-overflow-tooltip>
+          <el-table-column label="邮箱" min-width="144">
             <template #default="{ row }">
-              <span class="muted">{{ row.email || '未绑定' }}</span>
+              <span class="muted cell-clip" v-hover-tip="{ text: row.email || '未绑定', placement: 'top' }">{{ row.email || '未绑定' }}</span>
             </template>
           </el-table-column>
 
@@ -318,11 +375,11 @@ onMounted(() => {
             <template #default="{ row }">
               <div class="status-cell">
                 <span v-if="row.deleted" class="blacklist-tag">已注销</span>
-                <span v-else-if="row.blacklisted" class="blacklist-tag" :title="row.blacklist_reason">
+                <span v-else-if="row.blacklisted" class="blacklist-tag" v-hover-tip="{ variant: 'card', eyebrow: '拉黑原因', text: row.blacklist_reason, placement: 'top' }">
                   <i></i>已拉黑
                 </span>
                 <span v-else class="normal-tag">正常</span>
-                <small v-if="!row.deleted && row.blacklisted && row.blacklist_reason" :title="row.blacklist_reason">{{ row.blacklist_reason }}</small>
+                <small v-if="!row.deleted && row.blacklisted && row.blacklist_reason" v-hover-tip="{ variant: 'card', eyebrow: '拉黑原因', text: row.blacklist_reason, placement: 'top' }">{{ row.blacklist_reason }}</small>
               </div>
             </template>
           </el-table-column>

@@ -1,13 +1,16 @@
 <!-- 管理端系统数据：数据表规模与审计日志 -->
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { Search } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { Download, Search } from '@element-plus/icons-vue'
 import { getAuditLogs, getDatabaseStats } from '@/api/workspace'
 import { useDebounce } from '@/composables/useDebounce'
 import AppSkeleton from '@/components/common/AppSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { csvFilename, downloadCsv } from '@/utils/csv'
 
 const loading = ref(true)
+const exporting = ref(false)
 const dbLoading = ref(true)
 const dbError = ref('')
 const logError = ref('')
@@ -16,6 +19,10 @@ const logs = ref([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 12
+// 服务端单页上限 200 条，导出按页循环拉取
+const EXPORT_PAGE_SIZE = 200
+// 页数上限保护，避免服务端分页异常时无限循环
+const EXPORT_MAX_PAGES = 100
 const keyword = ref('')
 const action = ref('all')
 let requestSeq = 0
@@ -131,6 +138,58 @@ function reset() {
   loadLogs()
 }
 
+async function exportLogs() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const rows = []
+    let totalRows = 0
+    let truncated = false
+
+    for (let pageNo = 1; pageNo <= EXPORT_MAX_PAGES; pageNo += 1) {
+      const res = await getAuditLogs({
+        page: pageNo,
+        pageSize: EXPORT_PAGE_SIZE,
+        keyword: keyword.value.trim() || undefined,
+        action: action.value
+      })
+      const list = res.data?.list || []
+      totalRows = Number(res.data?.total) || 0
+      rows.push(...list)
+
+      // 已取满 total，或服务端返回异常（空页/不足一页），停止翻页
+      if (!list.length || rows.length >= totalRows || list.length < EXPORT_PAGE_SIZE) break
+      if (pageNo === EXPORT_MAX_PAGES) truncated = true
+    }
+
+    if (!rows.length) {
+      ElMessage.warning('当前筛选条件下没有可导出的数据')
+      return
+    }
+    downloadCsv(
+      csvFilename('审计日志'),
+      ['操作', '操作人', '操作对象', '详情', 'IP', '时间'],
+      rows.map(item => [
+        actionLabel(item.action),
+        item.actor_name || '',
+        item.target_name || '',
+        item.detail || '',
+        item.ip || '',
+        formatTime(item.created_at)
+      ])
+    )
+    if (truncated) {
+      ElMessage.warning(`已导出 ${rows.length} 条审计日志，已达单次导出上限，可缩小筛选范围分批导出`)
+    } else {
+      ElMessage.success(`已导出 ${rows.length} 条审计日志`)
+    }
+  } catch {
+    ElMessage.error('导出失败，请稍后重试')
+  } finally {
+    exporting.value = false
+  }
+}
+
 function changePage(value) {
   page.value = value
   loadLogs()
@@ -222,6 +281,7 @@ onMounted(() => {
         <el-option v-for="item in actions" :key="item.key" :label="item.label" :value="item.key" />
       </el-select>
       <div class="filter-actions">
+        <el-button :icon="Download" :loading="exporting" @click="exportLogs">导出</el-button>
         <el-button @click="reset">重置</el-button>
       </div>
     </div>
@@ -257,10 +317,14 @@ onMounted(() => {
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="target_name" label="操作对象" min-width="164" show-overflow-tooltip />
-          <el-table-column label="详情" min-width="188" show-overflow-tooltip>
+          <el-table-column label="操作对象" min-width="164">
             <template #default="{ row }">
-              <span class="muted">{{ row.detail || '—' }}</span>
+              <span v-hover-tip="{ text: row.target_name || '', placement: 'top' }">{{ row.target_name }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="详情" min-width="188">
+            <template #default="{ row }">
+              <span class="muted" v-hover-tip="row.detail ? { variant: 'card', eyebrow: '详情', text: row.detail, placement: 'top' } : ''">{{ row.detail || '—' }}</span>
             </template>
           </el-table-column>
           <el-table-column prop="ip" label="IP" width="120">

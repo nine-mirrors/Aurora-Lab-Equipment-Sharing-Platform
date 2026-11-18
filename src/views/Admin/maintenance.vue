@@ -2,13 +2,15 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Search, Tools } from '@element-plus/icons-vue'
+import { Download, Refresh, Search, Tools } from '@element-plus/icons-vue'
 import { auditMaintenance, getMaintenanceList, setDeviceMaintenance } from '@/api/Admin/admin'
 import AppSkeleton from '@/components/common/AppSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import StatusPill from '@/components/common/StatusPill.vue'
+import { csvFilename, downloadCsv } from '@/utils/csv'
 
 const loading = ref(false)
+const exporting = ref(false)
 const actionId = ref(null)
 const keyword = ref('')
 const status = ref('all')
@@ -72,6 +74,60 @@ function handleReset() {
   keyword.value = ''
   status.value = 'all'
   loadData()
+}
+
+async function exportRecords() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    // 导出当前筛选条件下的全量工单：按页拉取直到取满 total，避免只导出当前页或截断
+    const pageSize = 200
+    const rows = []
+    let pageNo = 1
+    let totalCount = Infinity
+    while (rows.length < totalCount && pageNo <= 100) {
+      const res = await getMaintenanceList({
+        status: status.value,
+        keyword: keyword.value.trim() || undefined,
+        page: pageNo,
+        pageSize
+      })
+      if (res.code !== 200) throw new Error(res.message || '导出失败')
+      const batch = res.data?.list || []
+      // 该接口目前一次性返回筛选后的完整列表（无 total），按批次数兜底判断是否拉完
+      totalCount = Number(res.data?.total ?? batch.length)
+      rows.push(...batch)
+      if (!batch.length || rows.length >= totalCount) break
+      pageNo += 1
+    }
+
+    if (!rows.length) {
+      ElMessage.warning('当前筛选条件下没有可导出的数据')
+      return
+    }
+
+    downloadCsv(
+      csvFilename('维护工单'),
+      ['工单编号', '设备编号', '设备', '分类', '报修人', '故障类型', '详细描述', '状态', '处理记录', '提交时间'],
+      rows.map(item => [
+        item.id,
+        item.device_id,
+        item.device_name,
+        item.category || '',
+        item.user_name || '',
+        item.reason || '',
+        item.detail || '',
+        statusLabels[item.status] || item.status,
+        item.note || '',
+        formatTime(item.created_at)
+      ])
+    )
+    ElMessage.success(`已导出 ${rows.length} 条维护记录`)
+  } catch {
+    ElMessage.error('导出失败，请稍后重试')
+  } finally {
+    exporting.value = false
+  }
 }
 
 async function startRepair(row) {
@@ -291,6 +347,7 @@ onMounted(loadData)
         </button>
       </div>
       <div class="filter-actions">
+        <el-button :icon="Download" :loading="exporting" @click="exportRecords">导出</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
         <el-button @click="handleReset">重置</el-button>
       </div>
@@ -330,7 +387,7 @@ onMounted(loadData)
             <template #default="{ row }">
               <div class="reason-cell">
                 <strong>{{ row.reason }}</strong>
-                <span v-if="row.detail" :title="row.detail">{{ row.detail }}</span>
+                <span v-if="row.detail" v-hover-tip="{ variant: 'card', eyebrow: '故障详情', text: row.detail, placement: 'top' }">{{ row.detail }}</span>
               </div>
             </template>
           </el-table-column>
@@ -349,7 +406,7 @@ onMounted(loadData)
 
           <el-table-column label="处理记录" min-width="137">
             <template #default="{ row }">
-              <span class="muted note" :title="row.note || undefined">
+              <span class="muted note" v-hover-tip="row.note ? { variant: 'card', eyebrow: '处理记录', text: row.note, placement: 'top' } : ''">
                 {{ row.note || '—' }}
                 <template v-if="row.handler_name">（{{ row.handler_name }}）</template>
               </span>
