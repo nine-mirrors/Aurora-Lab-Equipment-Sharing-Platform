@@ -1418,3 +1418,190 @@ body.el-popup-parent--hidden .ai-orb {
     display: none;
   }
 }
+
+/* ---------- 借用到期提醒：悬浮球角标 + 球旁气泡 ---------- */
+.orb-due-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  z-index: 2;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 2px solid var(--bg-canvas);
+  background: var(--red);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 4px 10px -2px color-mix(in srgb, var(--red) 55%, transparent);
+}
+
+.ai-due-bubble {
+  position: fixed;
+  z-index: 1890;
+  display: flex;
+  flex-direction: column;
+  max-height: min(52vh, 380px);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.ai-due-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px 10px;
+}
+
+.ai-due-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 16px;
+}
+
+.ai-due-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-due-copy strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text-1);
+}
+
+.ai-due-copy small {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.ai-due-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 14px 4px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-due-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-soft);
+}
+
+.ai-due-item strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.ai-due-date {
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.ai-due-date em {
+  font-style: normal;
+  color: var(--amber);
+}
+
+.ai-due-pending {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.ai-due-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px 13px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.ai-due-actions button {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease, transform var(--dur-press) ease;
+}
+
+.ai-due-actions button:active {
+  transform: scale(0.96);
+}
+
+.ai-due-actions button:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.ai-due-actions .ghost {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-2);
+}
+
+.ai-due-actions .ghost:hover {
+  color: var(--text-1);
+  background: var(--bg-subtle);
+}
+
+.ai-due-actions .primary {
+  border: 1px solid transparent;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.ai-due-actions .primary:hover {
+  background: color-mix(in srgb, var(--primary) 88%, #000);
+}
+
+.due-pop-enter-active,
+.due-pop-leave-active {
+  /* 定位用的 transform 写在内联样式里，这里改用独立的 translate 属性做入场位移，
+     避免被内联 transform 覆盖导致动画不生效 */
+  transition: opacity var(--dur-quick) ease, translate var(--dur-quick) var(--ease-out);
+}
+
+.due-pop-enter-from,
+.due-pop-leave-to {
+  opacity: 0;
+  translate: 0 4px;
+}
+
+@media (max-width: 520px) {
+  .ai-due-bubble {
+    max-height: min(46vh, 320px);
+  }
+
+  .ai-due-actions button {
+    min-height: 40px;
+  }
+}

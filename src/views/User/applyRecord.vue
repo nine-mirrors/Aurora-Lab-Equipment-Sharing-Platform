@@ -1,7 +1,7 @@
 <!-- 我的申请：状态筛选、借用时间线与归还流程 -->
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { formatDate } from '@/utils/date'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
@@ -16,6 +16,7 @@ import BookingExtendDialog from './components/BookingExtendDialog.vue'
 import BookingReviewDialog from './components/BookingReviewDialog.vue'
 
 const router = useRouter()
+const route = useRoute()
 const notificationStore = useNotificationStore()
 
 const loading = ref(true)
@@ -270,7 +271,50 @@ async function handleReturn(row) {
   }
 }
 
-onMounted(loadRecords)
+// 到期提醒跳转带 booking 参数时，直接打开对应申请详情（归还入口在抽屉里）
+async function openBookingFromQuery() {
+  const targetId = Number(route.query.booking)
+  if (!targetId) return
+  if (loading.value) await loadRecords()
+  const target = records.value.find(item => item.id === targetId)
+  if (!target) return
+  // 同一条申请已打开时不重复触发，避免叠加多个抽屉
+  if (detailVisible.value && currentRecord.value?.id === target.id) return
+  currentRecord.value = target
+  detailVisible.value = true
+}
+
+// AI 悬浮球提交归还后通知本页刷新，避免页面已打开时列表还停在旧状态
+function handleBookingsChanged() {
+  loadRecords()
+}
+
+onMounted(async () => {
+  window.addEventListener('aurora:bookings-changed', handleBookingsChanged)
+  await loadRecords()
+  await openBookingFromQuery()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('aurora:bookings-changed', handleBookingsChanged)
+})
+
+// 已停留在本页时（路由 query 变化不会重挂组件），从通知中心或 AI 悬浮球再次跳转也要切换详情
+watch(
+  () => route.query.booking,
+  value => {
+    if (!value) return
+    openBookingFromQuery()
+  }
+)
+
+// 关闭抽屉后清掉 booking 参数，避免刷新页面又自动弹出
+watch(detailVisible, visible => {
+  if (visible || !route.query.booking) return
+  const query = { ...route.query }
+  delete query.booking
+  router.replace({ query })
+})
 </script>
 
 <template>

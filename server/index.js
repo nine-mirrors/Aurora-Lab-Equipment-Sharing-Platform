@@ -11,7 +11,11 @@ import { initDB } from './seed.js'
 import { migrateDB } from './migrate.js'
 import { requireAuth, requireNotBlacklisted, verifyPassword, bumpTokenVersion, maskName } from './auth.js'
 import { settleOverdueCredit } from './credit.js'
-import { sendDueReminders, releaseExpiredPending } from './reminders.js'
+import { releaseExpiredPending } from './reminders.js'
+import {
+  cleanupLegacyDueReminders,
+  syncAllDueReminders
+} from './services/due-reminder-service.js'
 import { syncDeviceStock } from './services/booking-service.js'
 import { rateLimit } from './rate-limit.js'
 import { logApi, logException } from './logger.js'
@@ -24,20 +28,50 @@ import adminRoutes from './routes/admin.js'
 import statsRoutes from './routes/stats.js'
 import aiRoutes from './routes/ai.js'
 import knowledgeRoutes from './routes/knowledge.js'
-import workspaceRoutes from './routes/workspace.js'
+import workspaceRoutes, { syncAnnouncementNotifications } from './routes/workspace.js'
 import adminBaseRoutes from './routes/admin-base.js'
 import favoriteRoutes from './routes/favorites.js'
 import uploadRoutes from './routes/uploads.js'
 import pushRoutes from './routes/push.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const NOTIFICATION_SYNC_INTERVAL = 60 * 1000
+
+/**
+ * 通知同步唯一入口：公告与到期提醒都由启动任务和定时任务写入，
+ * GET 接口只读，不再触发任何同步或落盘。
+ */
+function syncWorkspaceNotifications() {
+  const db = getDB()
+  let changed = false
+
+  ;(db.users || []).forEach(user => {
+    if (user.role !== 'student') return
+    if (syncAnnouncementNotifications(db, user.id)) changed = true
+  })
+
+  if (syncAllDueReminders(db).changed) changed = true
+  return changed
+}
 
 initDB()
 migrateDB()
 settleOverdueCredit()
 releaseExpiredPending()
+// 旧调度器生成的到期提醒先清理，再由统一逻辑重新生成，避免重复
+const legacyDueRemoved = cleanupLegacyDueReminders(getDB())
+if (syncWorkspaceNotifications() || legacyDueRemoved) saveDB()
 // pending 提交即占用，启动时按新口径重算一次在库数量
 if (syncDeviceStock(getDB())) saveDB()
+
+const notificationSyncTimer = setInterval(() => {
+  try {
+    if (syncWorkspaceNotifications()) saveDB()
+  } catch (error) {
+    console.error('[notification sync]', error)
+  }
+}, NOTIFICATION_SYNC_INTERVAL)
+notificationSyncTimer.unref?.()
 
 // 演示账号密码保护：生产模式默认拒绝以 123456 启动，避免公网演示被直接接管
 function assertDemoPasswordSafe() {
@@ -117,8 +151,13 @@ app.use('/api/ai', rateLimit({ windowMs: 60 * 1000, max: 30 }))
 app.use('/api/uploads', rateLimit({ windowMs: 10 * 60 * 1000, max: 40 }))
 
 // 黑名单账号不得使用上传与 AI 入口（借用资格相关的写操作在各自路由内校验）
+// 例外：status / reminders 是只读查询，被限制借用的用户也需要查看自己的状态和归还提醒
+const AI_READONLY_PATHS = new Set(['/status', '/reminders'])
 app.use('/api/uploads', requireNotBlacklisted)
-app.use('/api/ai', requireNotBlacklisted)
+app.use('/api/ai', (req, res, next) => {
+  if (req.method === 'GET' && AI_READONLY_PATHS.has(req.path)) return next()
+  return requireNotBlacklisted(req, res, next)
+})
 
 // 逾期信用按天结算，最多每分钟触发一次，避免每次请求都全量扫描
 let lastCreditSettle = 0
@@ -127,7 +166,6 @@ app.use('/api', (req, res, next) => {
     lastCreditSettle = Date.now()
     try {
       settleOverdueCredit()
-      sendDueReminders()
       releaseExpiredPending()
     } catch (error) {
       console.error('[credit settle]', error)

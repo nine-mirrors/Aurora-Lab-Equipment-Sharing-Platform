@@ -1,6 +1,6 @@
 import { getDB, saveDB } from './db.js'
 import { notify } from './notify.js'
-import { getBoolSetting } from './settings.js'
+import { syncAllDueReminders } from './services/due-reminder-service.js'
 import { syncDeviceStock } from './services/booking-service.js'
 
 const DAY_MS = 86400000
@@ -17,61 +17,40 @@ function dateKey(offsetDays = 0) {
 }
 
 /**
- * 到期前一天发送站内提醒；通过通知内容中的「申请 #id」标记去重，
- * 不新增数据库字段，重复调用不会重复提醒。
+ * 到期提醒统一入口：生成逻辑全部收敛到 due-reminder-service，
+ * 这里只保留旧调用名兼容测试与历史调用方，返回本次新建的提醒数。
  */
 export function sendDueReminders(db = getDB()) {
-  if (!getBoolSetting(db, 'auto_overdue_reminder', true)) return 0
-
-  const tomorrow = dateKey(1)
-  let sent = 0
-
-  ;(db.bookings || []).forEach(booking => {
-    if (booking.status !== 'approved') return
-    if (booking.borrow_end !== tomorrow) return
-
-    const marker = `申请 #${booking.id}`
-    const exists = (db.notifications || []).some(
-      item =>
-        item.user_id === booking.user_id &&
-        item.title === '设备即将到期' &&
-        String(item.content || '').includes(marker)
-    )
-    if (exists) return
-
-    notify(booking.user_id, {
-      type: 'warn',
-      title: '设备即将到期',
-      content: `「${booking.device_name}」将于 ${booking.borrow_end} 到期（${marker}），请按时归还或提交续借。`,
-      link: '/applyRecord'
-    })
-    sent += 1
-  })
-
-  if (sent) saveDB()
-  return sent
+  return syncAllDueReminders(db).created
 }
 
 /**
  * 超时未审核的申请自动取消并释放库存。
- * 仅处理超过 PENDING_TIMEOUT_DAYS 的 pending，避免误伤新提交的申请。
+ * 释放条件：创建超过 PENDING_TIMEOUT_DAYS，或借期已结束（再通过只会立刻变成逾期记录）。
  */
 export function releaseExpiredPending(db = getDB()) {
   const cutoff = Date.now() - PENDING_TIMEOUT_DAYS * DAY_MS
+  const today = dateKey()
   let released = 0
 
   ;(db.bookings || []).forEach(booking => {
     if (booking.status !== 'pending') return
     const createdAt = new Date(booking.created_at || 0).getTime()
-    if (!Number.isFinite(createdAt) || createdAt > cutoff) return
+    const timedOut = Number.isFinite(createdAt) && createdAt <= cutoff
+    const periodEnded = Boolean(booking.borrow_end) && booking.borrow_end < today
+    if (!timedOut && !periodEnded) return
 
     booking.status = 'cancelled'
     booking.cancelled_at = new Date().toISOString()
-    booking.reason = `超过 ${PENDING_TIMEOUT_DAYS} 天未审核，系统自动释放`
+    booking.reason = periodEnded
+      ? '借期已结束仍未审核，系统自动取消'
+      : `超过 ${PENDING_TIMEOUT_DAYS} 天未审核，系统自动释放`
     notify(booking.user_id, {
       type: 'warn',
       title: '申请已自动取消',
-      content: `「${booking.device_name}」的申请因超时未审核已自动取消，如需借用请重新提交。`,
+      content: periodEnded
+        ? `「${booking.device_name}」的申请因借期已结束仍未审核，已自动取消，如需借用请重新提交。`
+        : `「${booking.device_name}」的申请因超时未审核已自动取消，如需借用请重新提交。`,
       link: '/applyRecord'
     })
     released += 1

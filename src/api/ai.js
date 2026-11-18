@@ -7,6 +7,14 @@ export const getAiStatus = () => {
   })
 }
 
+// 借用到期提醒：返回当前用户剩余 N 天内（含已逾期）未归还的申请
+export const getDueReminders = () => {
+  return request({
+    url: '/api/ai/reminders',
+    method: 'get'
+  })
+}
+
 export const sendAiMessage = (data) => {
   return request({
     url: '/api/ai/chat',

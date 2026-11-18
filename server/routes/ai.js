@@ -5,6 +5,7 @@ import { getDB, saveDB } from '../db.js'
 import { getBoolSetting } from '../settings.js'
 import { actionView, getAction, markAction } from '../ai-actions.js'
 import { createBooking, syncDeviceStock } from '../services/booking-service.js'
+import { getDueReminderView } from '../services/due-reminder-service.js'
 import { logBusiness } from '../logger.js'
 import { notify } from '../notify.js'
 
@@ -17,6 +18,19 @@ const fail = (res, message, code = 400) =>
 
 router.get('/ai/status', requireAuth(), (req, res) => {
   ok(res, getAiStatus())
+})
+
+// 借用到期提醒：借期剩余 N 天内（含已逾期）且尚未归还的申请。
+// 纯读接口：提醒由启动/定时任务持久化，这里只读取当前用户可见的提醒。
+router.get('/ai/reminders', requireAuth(), (req, res) => {
+  const db = getDB()
+  const view = getDueReminderView(db, req.user.id)
+
+  ok(res, {
+    today: view.today,
+    thresholdDays: view.threshold,
+    items: view.items
+  })
 })
 
 router.post('/ai/chat', requireAuth(), async (req, res, next) => {

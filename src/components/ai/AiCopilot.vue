@@ -4,8 +4,18 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAiStore } from '@/stores/useAiStore'
+import { useUserStore } from '@/stores/useUserStore'
 import DeviceThumb from '@/components/common/DeviceThumb.vue'
 import { getKnowledgeDocument } from '@/api/ai'
+import { returnBooking } from '@/api/student/bookings'
+import { useNotificationStore } from '@/stores/Notification'
+import {
+  dueItemKey,
+  dueItems,
+  dueThreshold,
+  dismissAllDueItems,
+  loadDueReminders as fetchDueReminders
+} from './dueReminders'
 import {
   ArrowRight,
   Close,
@@ -14,10 +24,13 @@ import {
   Promotion,
   Refresh,
   RefreshRight,
-  Setting
+  Setting,
+  Warning
 } from '@element-plus/icons-vue'
 
 const ai = useAiStore()
+const userStore = useUserStore()
+const notifications = useNotificationStore()
 const router = useRouter()
 
 const draft = ref('')
@@ -29,6 +42,81 @@ const sourceDoc = ref(null)
 const sourceTarget = ref(null)
 const sourceLoading = ref(false)
 const showFullDoc = ref(false)
+
+// ---------- 借用到期提醒（只挂在悬浮球上，收起时只留角标） ----------
+const dueBubbleOpen = ref(false)
+const dueSubmitting = ref(false)
+
+function dueUserInfo() {
+  return userStore.userInfo || {}
+}
+
+async function loadDueReminders() {
+  dueBubbleOpen.value = false
+  await fetchDueReminders(dueUserInfo(), userStore.token)
+}
+
+// 与通知中心共用同一份服务端状态：任一入口忽略，两处同时消失
+async function dismissDue() {
+  await dismissAllDueItems()
+  dueBubbleOpen.value = false
+}
+
+// 「已归还」直接复用归还接口提交申请，不再跳转让用户二次操作；
+// 已处于归还中（returning）的设备跳过，避免重复提交被后端判为状态非法。
+async function submitDueReturn() {
+  if (dueSubmitting.value) return
+
+  const target = dueItems.value.find(item => item.booking_id && item.status === 'approved')
+  if (!target) {
+    ElMessage.info('这些设备都已提交归还申请，等待管理员核验')
+    return
+  }
+
+  dueSubmitting.value = true
+  try {
+    await returnBooking(target.booking_id)
+  } catch (error) {
+    // 失败时不改动提醒状态，明确告诉用户是哪台设备、失败原因是什么
+    ElMessage.error(
+      `${target.device_name || '该设备'}归还申请提交失败：${
+        error?.response?.data?.message || error?.message || '请稍后重试'
+      }`
+    )
+    return
+  } finally {
+    dueSubmitting.value = false
+  }
+
+  ElMessage.success(`「${target.device_name}」归还申请已提交，等待管理员核验`)
+  // 提醒列表与通知中心都从服务端重新拉取，避免本地伪造成“已归还”
+  await loadDueReminders()
+  await notifications.loadServer()
+  // 若「我的申请」正开着，通知它立即重新拉取列表
+  window.dispatchEvent(new CustomEvent('aurora:bookings-changed'))
+}
+
+const dueBubbleVisible = computed(
+  () => dueBubbleOpen.value && dueItems.value.length > 0 && !ai.open
+)
+
+const dueBubbleStyle = computed(() => {
+  if (!orbPos.value) return {}
+  const width = Math.min(360, window.innerWidth - 24)
+  const gap = 16
+  const left = clamp(
+    orbPos.value.x + ORB_SIZE / 2 - width / 2,
+    12,
+    Math.max(12, window.innerWidth - width - 12)
+  )
+  const above = orbPos.value.y > 260
+  return {
+    left: `${left}px`,
+    top: above ? `${orbPos.value.y - gap}px` : `${orbPos.value.y + ORB_SIZE + gap}px`,
+    width: `${width}px`,
+    transform: above ? 'translateY(-100%)' : 'none'
+  }
+})
 
 const quickPrompts = [
   '帮我借一台示波器，明天开始用 3 天',
@@ -256,11 +344,18 @@ watch(
   async open => {
     document.body.style.overflow = open ? 'hidden' : ''
     if (open) {
+      dueBubbleOpen.value = false
       await ai.loadStatus()
       await nextTick()
       scrollToBottom()
     }
   }
+)
+
+// 登录用户变化时重新拉取到期提醒；忽略状态由服务端按账号隔离，换账号不会串
+watch(
+  () => [userStore.token, userStore.userInfo?.id, userStore.userInfo?.account],
+  () => loadDueReminders()
 )
 
 // ---------- 悬浮球拖动与吸附 ----------
@@ -379,7 +474,22 @@ function handleOrbClick() {
     suppressClick = false
     return
   }
+  // 有到期提醒时先展开气泡，再点一次才进入对话
+  if (dueItems.value.length && !dueBubbleOpen.value) {
+    dueBubbleOpen.value = true
+    return
+  }
+  dueBubbleOpen.value = false
   ai.openDrawer()
+}
+
+// 点气泡和悬浮球以外的地方只收起气泡，不记为“我知道了”
+function handleDocumentPointerDown(event) {
+  if (!dueBubbleOpen.value) return
+  const target = event.target
+  if (!(target instanceof Element)) return
+  if (target.closest('.ai-due-bubble') || target.closest('.ai-orb')) return
+  dueBubbleOpen.value = false
 }
 
 function handleOrbResize() {
@@ -388,12 +498,15 @@ function handleOrbResize() {
 
 onMounted(() => {
   restoreOrbPos()
+  loadDueReminders()
   window.addEventListener('resize', handleOrbResize)
+  document.addEventListener('pointerdown', handleDocumentPointerDown)
 })
 
 onBeforeUnmount(() => {
   document.body.style.overflow = ''
   window.removeEventListener('resize', handleOrbResize)
+  document.removeEventListener('pointerdown', handleDocumentPointerDown)
 })
 </script>
 
@@ -425,8 +538,55 @@ onBeforeUnmount(() => {
       </svg>
     </span>
     <span class="orb-tip">AI 助手</span>
+    <span
+      v-if="dueItems.length"
+      class="orb-due-badge"
+      :aria-label="`${dueItems.length} 台设备即将到期`"
+    >
+      {{ dueItems.length > 9 ? '9+' : dueItems.length }}
+    </span>
     <i class="orb-dot"></i>
   </button>
+
+  <Transition name="due-pop">
+    <div
+      v-if="dueBubbleVisible"
+      class="ai-due-bubble"
+      :style="dueBubbleStyle"
+      role="dialog"
+      aria-label="借用到期提醒"
+    >
+      <header class="ai-due-head">
+        <span class="ai-due-icon">
+          <el-icon><Warning /></el-icon>
+        </span>
+        <div class="ai-due-copy">
+          <strong>借用即将到期</strong>
+          <small>共 {{ dueItems.length }} 台设备在 {{ dueThreshold }} 天内到期</small>
+        </div>
+      </header>
+
+      <ul class="ai-due-list">
+        <li v-for="item in dueItems" :key="dueItemKey(item)" class="ai-due-item">
+          <strong>{{ item.device_name }}</strong>
+          <span class="ai-due-date">
+            {{ item.due_date }} 到期
+            <em v-if="item.overdue">· 已逾期 {{ Math.abs(item.days_left) }} 天</em>
+            <em v-else-if="item.days_left === 0">· 今天到期</em>
+            <em v-else>· 剩 {{ item.days_left }} 天</em>
+          </span>
+          <small v-if="item.status === 'returning'" class="ai-due-pending">已提交归还，待核验</small>
+        </li>
+      </ul>
+
+      <footer class="ai-due-actions">
+        <button type="button" class="ghost" @click="dismissDue">我知道了</button>
+        <button type="button" class="primary" :disabled="dueSubmitting" @click="submitDueReturn">
+          {{ dueSubmitting ? '提交中…' : '已归还' }}
+        </button>
+      </footer>
+    </div>
+  </Transition>
 
   <Teleport to="body">
     <Transition name="ai-panel">
@@ -454,13 +614,29 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="ai-head-actions">
-              <button type="button" title="新对话" @click="ai.reset()">
+              <button
+                type="button"
+                v-hover-tip="{ text: '新对话', placement: 'bottom' }"
+                aria-label="新对话"
+                @click="ai.reset()"
+              >
                 <el-icon><Refresh /></el-icon>
               </button>
-              <button type="button" title="AI 设置" :class="{ active: showConfig }" @click="showConfig = !showConfig">
+              <button
+                type="button"
+                v-hover-tip="{ text: 'AI 设置', placement: 'bottom' }"
+                aria-label="AI 设置"
+                :class="{ active: showConfig }"
+                @click="showConfig = !showConfig"
+              >
                 <el-icon><Setting /></el-icon>
               </button>
-              <button type="button" title="关闭" @click="ai.closeDrawer()">
+              <button
+                type="button"
+                v-hover-tip="{ text: '关闭', placement: 'bottom' }"
+                aria-label="关闭"
+                @click="ai.closeDrawer()"
+              >
                 <el-icon><Close /></el-icon>
               </button>
             </div>
@@ -592,7 +768,7 @@ onBeforeUnmount(() => {
                       <strong>{{ device.name }}</strong>
                       <small>
                         {{ device.category }}
-                        <em v-if="device.image" class="ai-flag" title="AI 生成示意图，非实拍">AI 图</em>
+                        <em v-if="device.image" class="ai-flag" v-hover-tip="{ text: 'AI 生成示意图，非实拍', placement: 'top' }">AI 图</em>
                         · 可借 {{ device.available }}/{{ device.total }}
                       </small>
                     </span>
