@@ -131,7 +131,7 @@ function canCancel(row) {
 }
 
 function canPickup(row) {
-  return row?.status === 'approved' && !row.picked_up_at
+  return row?.status === 'approved' && !row.picked_up_at && row.borrow_start <= today.value
 }
 
 function canExtend(row) {
@@ -245,7 +245,10 @@ function close() {
         <p>{{ record.purpose || '未填写' }}</p>
       </div>
 
-      <div v-if="record.reason" class="detail-block reason">
+      <div
+        v-if="record.reason && record.reason !== record.return_reject_reason"
+        class="detail-block reason"
+      >
         <span class="detail-label">审核意见</span>
         <p>{{ record.reason }}</p>
       </div>
