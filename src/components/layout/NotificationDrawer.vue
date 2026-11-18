@@ -12,6 +12,7 @@ import {
   unsubscribePush
 } from '@/api/push'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { dismissDueItem } from '@/components/ai/dueReminders'
 import { formatRelativeTime as relative } from '@/utils/date'
 
 const router = useRouter()
@@ -30,6 +31,7 @@ const tab = ref('all')
 const typeMeta = {
   system: { icon: 'Cpu', tone: 'primary' },
   notice: { icon: 'Bell', tone: 'amber' },
+  due: { icon: 'Bell', tone: 'amber' },
   success: { icon: 'CircleCheck', tone: 'green' },
   warn: { icon: 'Warning', tone: 'amber' },
   info: { icon: 'InfoFilled', tone: 'primary' }
@@ -54,6 +56,11 @@ function openItem(item) {
     close()
     router.push(item.link)
   }
+}
+
+// 与悬浮球气泡共用同一份服务端忽略状态
+function ignoreDue(item) {
+  dismissDueItem(item)
 }
 
 function urlBase64ToUint8Array(base64String) {
@@ -289,10 +296,19 @@ watch(
                 <div class="notice-body">
                   <div class="notice-title-row">
                     <strong>{{ item.title }}</strong>
+                    <span v-if="item.source === 'due'" class="notice-tag">到期提醒</span>
                     <i v-if="!item.read" class="unread-dot"></i>
                   </div>
                   <p>{{ item.content }}</p>
                   <span class="notice-time">{{ relative(item.time) }}</span>
+                  <button
+                    v-if="item.source === 'due'"
+                    type="button"
+                    class="due-ignore"
+                    @click.stop="ignoreDue(item)"
+                  >
+                    我知道了
+                  </button>
                 </div>
               </article>
             </TransitionGroup>
@@ -625,6 +641,31 @@ watch(
 .notice-time {
   font-size: 10.5px;
   color: var(--text-3);
+}
+
+.notice-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.due-ignore {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.due-ignore:hover {
+  text-decoration: underline;
 }
 
 .notice-foot {

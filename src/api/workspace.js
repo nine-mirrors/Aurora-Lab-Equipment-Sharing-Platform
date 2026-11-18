@@ -29,6 +29,15 @@ export const clearNotifications = () => {
   })
 }
 
+// 忽略到期提醒：状态写入服务端，气泡与通知中心、多设备保持一致
+export const dismissDueNotifications = (ids) => {
+  return request({
+    url: '/api/notifications/due/dismiss',
+    method: 'post',
+    data: { ids }
+  })
+}
+
 export const getAnnouncements = () => {
   return request({
     url: '/api/announcements',

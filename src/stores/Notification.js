@@ -24,11 +24,18 @@ export const useNotificationStore = defineStore('notification', {
         this.list = res.data.list.map(item => ({
           id: item.id,
           type: item.type || 'info',
+          source: item.source || '',
           title: item.title,
           content: item.content,
           link: item.link || '',
           time: new Date(item.created_at).getTime(),
-          read: Boolean(item.read)
+          read: Boolean(item.read),
+          booking_id: item.booking_id ?? null,
+          device_id: item.device_id ?? null,
+          device_name: item.device_name || '',
+          due_date: item.due_date || '',
+          due_key: item.due_key || '',
+          dismissed_at: item.dismissed_at || null
         }))
       } catch {
         // 后端不可用时保留本地通知
@@ -63,6 +70,12 @@ export const useNotificationStore = defineStore('notification', {
 
     remove(id) {
       this.list = this.list.filter(item => item.id !== id)
+    },
+
+    // 批量移除（到期提醒忽略后气泡与通知中心同步消失）
+    removeMany(ids) {
+      const set = new Set(ids)
+      this.list = this.list.filter(item => !set.has(item.id))
     },
 
     clear() {
