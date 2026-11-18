@@ -12,6 +12,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['tests/component/**/*.spec.js'],
+    setupFiles: ['tests/component/setup.js'],
     reporters: 'default',
     fileParallelism: false,
     maxWorkers: 1,

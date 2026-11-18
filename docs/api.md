@@ -1,6 +1,6 @@
 # 极光实验室设备共享平台 · 接口文档
 
-> 本文档逐条核对 `server/routes/` 与 `server/index.js` 中的真实路由整理，共 **78 个接口**。所有路径均以 `/api` 为前缀，默认后端地址 `http://localhost:3000`；开发模式下由 Vite 代理 `/api`。
+> 本文档逐条核对 `server/routes/` 与 `server/index.js` 中的真实路由整理，共 **94 个接口**。所有路径均以 `/api` 为前缀，默认后端地址 `http://localhost:3100`；开发模式下由 Vite 代理 `/api`。
 
 ## 1. 通用约定
 
@@ -46,13 +46,14 @@
 
 限流键为 `method:前缀+路径:IP`，内存实现、单进程生效；反向代理后需设置 `TRUST_PROXY=1`。
 
-## 2. 认证模块（8 个）
+## 2. 认证模块（9 个）
 
 ### 2.1 接口列表
 
 | 方法 | 路径 | 权限 | 用途 | 关键参数 | 成功返回 | 常见错误 |
 | --- | --- | --- | --- | --- | --- | --- |
 | POST | `/api/auth/login` | 公开 | 账号或邮箱登录 | `account`、`password` | `data.token`、`data.user`（公开用户信息） | 400 缺少参数 / 账号或密码不正确；429 限流 |
+| POST | `/api/auth/login-by-code` | 公开 | 邮箱验证码登录 | `email`、`code`（`login` 类型验证码） | `data.token`、`data.user` | 400 邮箱或验证码缺失 / 邮箱格式错误 / 验证码错误或过期 / 账号已注销；429 |
 | POST | `/api/auth/register` | 公开 | 注册学生账号 | `account`、`name`、`email`、`password`、`email_code`（兼容 `code`）、`phone` 可选 | `data.token`、`data.user` | 400 信息不完整 / 账号少于 4 位 / 邮箱格式错误 / 密码少于 6 位 / 账号或邮箱已存在 / 验证码错误或过期；429 |
 | POST | `/api/auth/send-email-code` | 公开 | 发送注册或重置密码验证码 | `email`、`type`：`register`（默认）或 `reset_password` | `data.channel`（`email`/`console`）、`data.devCode`（仅本机非生产且未配邮件时）、`data.expiresIn`（600） | 400 未填邮箱 / 格式错误 / 60 秒内重复发送 / 邮件发送失败；429 |
 | POST | `/api/auth/forget-password` | 公开 | 通过邮箱验证码重置密码 | `account`、`email`、`code`、`password`、`password_confirmation` 可选 | `data: null`，提示旧登录态全部失效 | 400 参数缺失 / 两次密码不一致 / 账号与邮箱不匹配 / 验证码错误或过期；429 |
@@ -90,11 +91,11 @@
 
 - 设备列表按 `id` 倒序；`rating` 与 `reviewCount` 由已评价借用记录实时聚合，无评价时 `rating` 为 `null`。
 - `available=1` 仅返回 `available_qty > 0` 且不在 `repairing` 的设备。
-- 可用日历中 `reserved` 统计 `approved` + `returning`，`pending` 单独计数，`remaining = max(0, total_qty - reserved)`。
+- 可用日历中 `reserved` 统计 `approved` + `returning`，`pending` 单独计数；`remaining = max(0, total_qty - reserved - pending)`，因为 `pending` 提交即占用对应借期。
 - 报修时若设备 `maintenance_status` 为 `none`，会置为 `pending` 并记录原因；同一学生对同一设备不能重复提交 `pending`/`processing` 工单。
 - 管理员维护 `start` 将设备置为 `repairing`；`finish` 恢复 `none`，并把该设备所有 `pending`/`processing` 工单标记为 `done`。
 - 新增设备时 `total_qty` 缺省 1、最小 0，`available_qty = total_qty`；若分类名不存在会自动创建分类。
-- 编辑库存时 `total_qty` 不能小于“已借出数量”（`total_qty - available_qty`），更新后重算 `available_qty`。
+- 编辑库存时 `total_qty` 不能小于任意借期内的占用峰值（含未来 `pending` / `approved` / `returning`），更新后按借期占用重算 `available_qty`。
 - 下架为软删除，仅将 `is_active` 置 0，不删除设备记录。
 
 ## 4. 分类模块（4 个）
@@ -111,30 +112,31 @@
 - 分类 `code` 未提供时自动生成 `C` + 时间戳后 5 位；`sort_order` 未提供时取当前数量 + 1。
 - 删除前按分类名称检查 `devices.category`，仍有设备时拒绝。
 
-## 5. 借用模块（学生端 8 个）
+## 5. 借用模块（学生端 9 个）
 
 | 方法 | 路径 | 权限 | 用途 | 关键参数 | 成功返回 | 常见错误 |
 | --- | --- | --- | --- | --- | --- | --- |
-| POST | `/api/bookings` | 登录 | 提交借用申请 | `device_id`、`borrow_start`、`borrow_end`、`purpose`、`agreement` | `data`：新建申请（`status: pending`） | 403 黑名单（响应体）；404 设备不存在；400 设备下架 / 无库存 / 日期缺失或格式错误 / 开始日期早于今天 / 结束早于开始 / 未同意协议 / 超过 `max_borrow_days` / 提前预约超过 `booking_advance_days`；409 维护中 / 同设备已有进行中申请 / 并发申请达到 `max_active_bookings` / 时段约满；真实 401 |
+| POST | `/api/bookings` | 登录 | 提交借用申请 | `device_id`、`borrow_start`、`borrow_end`、`purpose`、`agreement` | `data`：新建申请（`status: pending`） | 403 黑名单（响应体）；404 设备不存在；400 设备下架 / 日期缺失或格式错误 / 开始日期早于今天 / 结束早于开始 / 未同意协议 / 超过 `max_borrow_days` / 提前预约超过 `booking_advance_days`；409 维护中 / 今日库存不足 / 同设备已有进行中申请 / 并发申请达到 `max_active_bookings` / 时段约满；真实 401 |
+| POST | `/api/bookings/conflict-check` | 登录 | 预检某设备在某借期内每天的可预约数量 | `device_id`、`borrow_start`、`borrow_end` | `data.days[]`（`date`、`total`、`reserved`、`remaining`）、`data.minRemaining` | 404 设备不存在；400 日期缺失或格式错误 / 结束早于开始；真实 401 |
 | GET | `/api/bookings/my` | 登录 | 我的申请列表 | `page`、`pageSize`（默认 10，最大 2000） | `data.list`、`data.total`；每条含 `is_overdue` | 真实 401 |
 | GET | `/api/bookings/:id` | 登录 | 申请详情 | 路径 `id` | `data`：申请完整记录 | 404 不存在；403 无权查看（非本人且非管理员，响应体）；真实 401 |
 | PATCH | `/api/bookings/:id/cancel` | 登录 | 取消待审核申请 | 路径 `id` | `data`：`status: cancelled`，含 `cancelled_at` | 404 不存在；403 非本人（响应体）；400 非待审核状态 / 管理员关闭了 `allow_self_cancel`；真实 401 |
 | PATCH | `/api/bookings/:id/extend` | 登录 | 申请续借 | `new_end`、`reason` | `data`：`extension_status: pending`，含 `requested_end` | 403 黑名单 / 非本人（响应体）；404 不存在；400 非在借 / 已有待审续借 / 已逾期 / 日期非法或不晚于当前结束日 / 单次续借超过 `max_renew_days` / 总时长超过 `max_borrow_days`；409 后续时段约满；真实 401 |
-| PATCH | `/api/bookings/:id/pickup` | 登录 | 凭取件码确认取件 | `code` | `data`：含 `picked_up_at`；已取件时直接成功 | 404 不存在；403 非本人（响应体）；400 非在借状态 / 取件码错误；真实 401 |
-| PATCH | `/api/bookings/:id/return` | 登录 | 提交归还申请 | 无 | `data`：`status: returning`，含 `return_code`、`return_requested_at` | 404 不存在；403 非本人（响应体）；400 非在借状态；真实 401 |
+| PATCH | `/api/bookings/:id/pickup` | 登录 | 确认取件（取件码仅展示与记录，不参与校验） | 无 | `data`：含 `picked_up_at`；已取件时直接成功 | 404 不存在；403 非本人（响应体）；400 非在借状态；真实 401 |
+| PATCH | `/api/bookings/:id/return` | 登录 | 提交归还申请 | 无 | `data`：`status: returning`，含 `return_code`、`return_requested_at` | 404 不存在；403 非本人（响应体）；400 非在借状态 / 尚未取件 / 借期尚未开始；真实 401 |
 | POST | `/api/bookings/:id/review` | 登录 | 评价已归还设备 | `rating`（1–5 整数）、`comment`（≤300 字） | `data`：含 `review_rating`、`review_comment`、`reviewed_at` | 404 不存在；403 非本人（响应体）；400 未归还 / 已评价 / 评分不在 1–5；真实 401 |
 
 补充：
 
-- 借用创建规则：设备必须存在、已上架、`available_qty > 0`；`maintenance_block_booking=1` 时 `repairing` 设备不可申请；日期必须为 `YYYY-MM-DD`，`borrow_start >= 今天` 且不超过 `booking_advance_days`，`borrow_end >= borrow_start`，总时长 ≤ `max_borrow_days`；用户进行中的申请数必须小于 `max_active_bookings`；`agreement === false` 会被拒绝。
+- 借用创建规则：设备必须存在、已上架；借期从今天开始时要求今日在库大于 0，未来借期只校验对应日期；`maintenance_block_booking=1` 时 `repairing` 设备不可申请；日期必须为 `YYYY-MM-DD`，`borrow_start >= 今天` 且不超过 `booking_advance_days`，`borrow_end >= borrow_start`，总时长 ≤ `max_borrow_days`；用户进行中的申请数必须小于 `max_active_bookings`；`agreement === false` 会被拒绝。
 - 同一用户对同一设备只允许一条 `pending` / `approved` / `returning` 记录。
 - 续借单次延长不超过 `max_renew_days`，延长后的总时长仍受 `max_borrow_days` 限制。
-- 逐日库存校验：任一天 `approved + returning` 数量达到 `total_qty` 即冲突，返回冲突日期。
-- 取件不改变 `status`，只写 `picked_up_at`；若 `pickup_code` 已存在则必须匹配。
-- 提交归还时若还没有 `return_code` 则生成 6 位码。
+- 逐日库存校验：任一天 `pending + approved + returning` 数量达到 `total_qty` 即冲突，返回冲突日期。
+- 取件不改变 `status`，只写 `picked_up_at`；`pickup_code` 仅作记录与展示，不做校验。
+- 提交归还前必须已取件且借期已开始；若还没有 `return_code` 则生成 6 位码。
 - 评价成功后信用 +1，并累加设备的 `rating_total`、`rating_count`，重算 `rating`。
 
-## 6. 管理端模块（23 个）
+## 6. 管理端模块（25 个）
 
 ### 6.1 申请管理（4 个）
 
@@ -160,23 +162,25 @@
 
 补充：
 
-- 审批通过会再次校验设备状态与库存，扣减 1 台库存、写 `approved_at`、生成取件码，并发送站内通知与审计日志。
-- 归还审核通过前先执行逾期信用结算，再置 `returned`、写 `returned_at`、按期归还 +1 信用分、库存 +1（不超过总数）；归还码仅在请求提供 `code` 且记录已有 `return_code` 时校验。
+- 审批通过会再次校验设备状态与逐日库存，写 `approved_at`、生成取件码，并按借期占用重算 `available_qty`（不再手工扣减），同时发送站内通知与审计日志。
+- 归还审核通过前先执行逾期信用结算，再置 `returned`、写 `returned_at`、按期归还 +1 信用分，并按借期占用重算 `available_qty`；归还码仅在请求提供 `code` 且记录已有 `return_code` 时校验。
 - 归还驳回会回到 `approved`，写入 `return_reject_reason` 与 `reason`。
 - 续借通过会再次做逐日冲突校验，通过后把 `borrow_end` 更新为 `requested_end`，`extension_status` 置 `approved`；驳回置 `rejected` 并记录原因。
 
-### 6.2 用户管理（3 个）
+### 6.2 用户管理（4 个）
 
 | 方法 | 路径 | 权限 | 用途 | 关键参数 | 成功返回 | 常见错误 |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/admin/users` | 管理员 | 用户列表 | `keyword`（账号 / 姓名 / 邮箱）、`page`、`pageSize`（默认 10，最大 2000） | `data.list`（公开用户信息，按 id 倒序）、`data.total` | 真实 401/403 |
-| PATCH | `/api/admin/users/:id/blacklist` | 管理员 | 加入 / 解除黑名单 | `action`：`add` / `remove`；`reason` 可选 | `data`：更新后的用户 | 404 用户不存在；400 目标为管理员 / 未知操作；真实 401/403 |
-| DELETE | `/api/admin/users/:id` | 管理员 | 注销用户 | 路径 `id` | `data: null` | 404 用户不存在；400 管理员账号 / 仍有未归还设备；真实 401/403 |
+| GET | `/api/admin/users` | 管理员 | 用户列表 | `keyword`（账号 / 姓名 / 邮箱）、`role`（`student`/`admin`）、`blacklisted=1`、`page`、`pageSize`（默认 10，最大 2000） | `data.list`（公开用户信息，按 id 倒序）、`data.total` | 真实 401/403 |
+| GET | `/api/admin/users/stats` | 管理员 | 用户规模统计 | 无 | `data.total`、`data.deleted`、`data.students`、`data.admins`、`data.blacklisted`、`data.health`（绑定邮箱占比） | 真实 401/403 |
+| PATCH | `/api/admin/users/:id/blacklist` | 管理员 | 加入 / 解除黑名单 | `action`：`add` / `remove`；`reason` 可选 | `data`：更新后的用户 | 404 用户不存在；400 目标为管理员 / 已注销用户 / 未知操作；真实 401/403 |
+| DELETE | `/api/admin/users/:id` | 管理员 | 注销用户（软删除） | 路径 `id` | `data`：脱敏后的用户对象 | 404 用户不存在；400 管理员账号 / 存在未完成申请（`pending`/`approved`/`returning`）/ 已注销；真实 401/403 |
 
 补充：
 
-- 加入黑名单默认原因为“违反实验室设备借用规定”，并发送站内通知。
-- 注销会删除该用户的 `bookings`、`notifications`、`favorites`、`push_subscriptions`；`credit_logs`、`login_logs`、`audit_logs` 不级联删除。
+- 用户列表与统计同口径：已注销账号仍计入 `total`，并通过 `deleted` 单独标识。
+- 加入黑名单默认原因为“违反实验室设备借用规定”，并发送站内通知；已注销用户不可再调整黑名单。
+- 注销为软删除：只清理 `notifications`、`favorites`、`push_subscriptions`，保留 `bookings`、`credit_logs`、`login_logs`、`audit_logs`；用户姓名与历史申请中的 `user_name` 会脱敏，并递增 `token_version` 使旧 Token 失效。
 
 ### 6.3 维护中心（2 个）
 
@@ -192,9 +196,16 @@
 - `finish`：`pending`/`processing` → `done`，设备恢复 `none`，并关闭该设备其他待处理工单。
 - `reject`：仅 `pending` → `rejected`；若设备无其他待处理工单，则设备恢复 `none`。
 
-### 6.4 审计与数据规模（见“通知 / 公告”模块）
+### 6.4 数据洞察（1 个）
 
-`GET /api/admin/audit-logs` 与 `GET /api/admin/database` 两个管理员接口位于 `server/routes/workspace.js`，详见第 9 节。
+| 方法 | 路径 | 权限 | 用途 | 关键参数 | 成功返回 | 常见错误 |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/admin/usage-heatmap` | 管理员 | 近 N 周设备占用热力图 | `weeks`（4–26，默认 12） | `data.weeks`、`data.start`、`data.end`、`data.totalDevices`、`data.max`、`data.avg`、`data.rateMax`、`data.rateAvg`、`data.cells[]`（`date`、`weekday`、`rate`、`borrowed`） | 真实 401/403 |
+
+补充：
+
+- 热力图按自然周对齐到周一，只统计借期覆盖当天的 `approved` / `returning` / `returned` 申请；`rate` 为当天被占用的设备数占总台数的百分比。
+- `GET /api/admin/audit-logs` 与 `GET /api/admin/database` 两个管理员接口位于 `server/routes/workspace.js`，详见第 9 节。
 
 ### 6.5 基础数据与设置（14 个）
 
@@ -235,30 +246,52 @@
 
 补充：
 
-- 统计仅基于 `is_active = 1` 的设备；`overdue` 指 `approved` 且 `borrow_end < 今天`。
+- 统计仅基于 `is_active = 1` 的设备；`overdue` 指 `approved` / `returning` 且 `borrow_end < 今天`；`inUse` 要求借期已开始。
+- `availableQty` 与 `available_qty` 同口径：只统计借期覆盖今天的 `pending` / `approved` / `returning` 占用。
 - 分类、利用率、趋势为聚合数据，学生也可读；`recent` 含个人信息，仅管理员可读。
 
-## 8. AI 模块（3 个）
+## 8. AI 模块（14 个）
+
+### 8.1 智能助手与动作（9 个）
 
 | 方法 | 路径 | 权限 | 用途 | 关键参数 | 成功返回 | 常见错误 |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/ai/status` | 登录（非黑名单） | 查看 AI 服务商配置状态 | 无 | `data.providers[]`（`id`、`label`、`model`、`configured`、`keyEnvs`）、`data.defaultProvider`、`data.hasCloudProvider` | 真实 401/403 |
-| POST | `/api/ai/chat` | 登录（非黑名单） | 智能助手对话 | `messages`（非空数组，含 `role`/`content`）、`provider`：`qwen` 或 `deepseek`（默认 qwen） | `data.reply`、`data.devices`、`data.provider`、`data.providerLabel`、`data.model`、`data.notice` | 400 消息为空 / 最后一条内容为空；真实 401/403；真实 500（未捕获异常） |
-| POST | `/api/ai/review` | 管理员（非黑名单） | 生成借用审批建议 | `booking_id`（必填）、`provider` 可选 | `data.recommendation`（`approve`/`reject`/`manual`）、`data.score`、`data.summary`、`data.reasons`、`data.risks`、`data.suggested_note`、`data.conflictDate`、`data.provider`、`data.providerLabel`、`data.model`、`data.notice` | 400 缺少申请编号 / 申请不存在等（错误被捕获后以响应体 400 返回）；真实 401/403 |
+| POST | `/api/ai/chat` | 登录（非黑名单） | 智能助手对话（一次性返回） | `messages`（非空数组，含 `role`/`content`）、`provider`：`qwen` 或 `deepseek`（默认 qwen） | `data.reply`、`data.devices`、`data.action`、`data.provider`、`data.providerLabel`、`data.model`、`data.notice` | 400 消息为空 / 最后一条内容为空；真实 401/403；真实 500（未捕获异常） |
+| POST | `/api/ai/chat/stream` | 登录（非黑名单） | 智能助手流式对话（SSE） | 同上 | SSE 事件：`meta`、`step`、`phase`、`delta`、`action`、`devices`、`done`，结束写 `data: [DONE]` | 400 消息为空（JSON）；SSE 内 `type: error` 表示生成失败或被取消；真实 401/403 |
+| POST | `/api/ai/actions/:id/confirm` | 登录（非黑名单） | 确认执行 AI 生成的借用草稿 | 路径 `id` | `data.booking`（新申请）、`data.action`（状态 `confirmed`） | 404 操作不存在 / 已过期 / 无权确认；409 操作已处理 / 创建申请冲突；400 申请校验失败；真实 401/403 |
+| POST | `/api/ai/actions/:id/cancel` | 登录（非黑名单） | 取消 AI 借用草稿 | 路径 `id` | `data.action_id`、`data.status: cancelled` | 404 操作不存在 / 无权取消；409 操作已处理；真实 401/403 |
+| POST | `/api/ai/review` | 管理员（非黑名单） | 生成借用审批建议 | `booking_id`（必填）、`provider` 可选 | `data.recommendation`（`approve`/`reject`/`manual`）、`data.score`、`data.summary`、`data.reasons`、`data.risks`、`data.suggested_note`、`data.conflictDate`、`data.provider`、`data.providerLabel`、`data.model`、`data.notice` | 400 缺少申请编号 / 申请不存在等；403 已关闭 AI 审批建议；真实 401/403 |
+| POST | `/api/ai/review/stream` | 管理员（非黑名单） | 流式生成审批建议（SSE） | `booking_id`（必填）、`provider` 可选 | SSE：`delta` 逐段文本 + 结束前 `result`（同 `/api/ai/review` 字段） | 400 缺少申请编号；403 已关闭 AI 审批建议；真实 401/403 |
+| POST | `/api/ai/announcement` | 管理员（非黑名单） | 一句话生成公告草稿 | `prompt`（≤200 字）、`provider` 可选 | `data.title`、`data.content`、`data.level`、`data.provider`、`data.providerLabel`、`data.notice` | 400 未填写要点 / 超过 200 字；真实 401/403 |
+| POST | `/api/ai/announcement/stream` | 管理员（非黑名单） | 流式生成公告草稿（SSE） | `prompt`（≤200 字）、`provider` 可选 | SSE：`delta` 逐字 JSON 文本 + `result`（`title`/`content`/`level` 等） | SSE 内 `type: error`；真实 401/403 |
+
+### 8.2 设备手册知识库（5 个）
+
+| 方法 | 路径 | 权限 | 用途 | 关键参数 | 成功返回 | 常见错误 |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/ai/knowledge/status` | 登录 | 知识库索引状态 | 无 | `data.documents`、`data.chunks`、`data.categories`、`data.builtAt`、`data.retrieval`（`mode`、`tokenizer`、`embedding`） | 真实 401 |
+| GET | `/api/ai/knowledge/documents` | 登录 | 手册列表 | 无 | `data.total`、`data.documents[]`（含 `chunkCount`） | 真实 401 |
+| GET | `/api/ai/knowledge/documents/:id` | 登录 | 手册原文与小节 | 路径 `id` | `data`：手册元信息 + `content` + `sections[]` | 404 手册不存在；真实 401 |
+| GET | `/api/ai/knowledge/search` | 登录 | 检索设备手册 | `q` 或 `query`（≤200 字）、`topK`（默认 5，最大 20）、`category`、`minScore` | `data.query`、`data.mode`、`data.tookMs`、`data.total`、`data.hits[]` | 400 缺少检索问题 / 超过 200 字；真实 401 |
+| POST | `/api/ai/knowledge/search` | 登录 | 检索设备手册（POST 版） | `query` 或 `q`（≤200 字）、`topK`、`category`、`minScore` | 同上 | 400 缺少检索问题 / 超过 200 字；真实 401 |
 
 补充：
 
 - `/api/ai` 整体挂了限流（30 次/分钟）和黑名单中间件，因此黑名单账号连状态查询也会被真实 403 拦截。
 - 对话仅取最近 10 条 `user` / `assistant` 消息；上下文包含设备概况、最多 26 台可借设备和该用户最近 12 条申请。
 - 未配置云端 Key 或调用失败时自动使用本地规则，返回 `provider: "local"`，`notice` 说明原因；主模型失败会先尝试另一家，仍失败才降级。
-- 审批建议最终仍由管理员确认，AI 结果仅供参考。
+- 有副作用的动作（如创建借用）必须先由 AI 生成草稿，再由用户调用 `actions/:id/confirm` 确认；确认后同样走借用创建校验并重算库存。
+- 审批建议最终仍由管理员确认，AI 结果仅供参考；`ai_review_enabled` 关闭时返回 403。
+- 知识库检索默认 BM25 + 中文同义词；配置 `KNOWLEDGE_EMBEDDING=1` 且向量可用时切换为混合检索。
 
-## 9. 通知 / 公告 / 信用 / 审计 / 收藏 / 公开设置（11 个）
+## 9. 通知 / 公告 / 信用 / 审计 / 收藏 / 公开设置（12 个）
 
 | 方法 | 路径 | 权限 | 用途 | 关键参数 | 成功返回 | 常见错误 |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/notifications` | 登录 | 当前用户通知 | `page`、`pageSize`（默认 30，最大 100） | `data.list`、`data.total`、`data.unread` | 真实 401 |
 | PATCH | `/api/notifications/read-all` | 登录 | 全部标记已读 | 无 | `data.count` | 真实 401 |
+| DELETE | `/api/notifications` | 登录 | 清空当前用户全部通知 | 无 | `data.count`（删除条数） | 真实 401 |
 | PATCH | `/api/notifications/:id/read` | 登录 | 单条标记已读 | 路径 `id` | `data`：更新后的通知 | 404 通知不存在或不属于本人；真实 401 |
 | GET | `/api/announcements` | 登录 | 平台公告 | 无 | `data.list`（仅 `is_active`，按发布时间倒序）、`data.total` | 真实 401 |
 | GET | `/api/me/credit-logs` | 登录 | 我的信用流水 | 无 | `data.score`、`data.list`（最近 50 条） | 真实 401 |
@@ -267,7 +300,7 @@
 | GET | `/api/favorites` | 登录 | 我的收藏 | 无 | `data.ids`、`data.list`（`id`、`name`、`category`、`image`、`available_qty`、`total_qty`、`is_active`）、`data.total` | 真实 401 |
 | POST | `/api/favorites/:deviceId` | 登录 | 收藏设备 | 路径 `deviceId` | `data.device_id`；重复收藏幂等 | 404 设备不存在；真实 401 |
 | DELETE | `/api/favorites/:deviceId` | 登录 | 取消收藏 | 路径 `deviceId` | `data.device_id` | 真实 401 |
-| GET | `/api/settings/public` | 登录 | 前端借用规则 | 无 | `data.max_borrow_days`、`data.max_renew_days`、`data.booking_advance_days` | 真实 401 |
+| GET | `/api/settings/public` | 登录 | 前端借用规则 | 无 | `data.max_borrow_days`、`data.max_renew_days`、`data.booking_advance_days`、`data.max_active_bookings` | 真实 401 |
 
 补充：
 
@@ -321,16 +354,16 @@
 
 | 模块 | 数量 | 路由文件 |
 | --- | --- | --- |
-| 认证 | 8 | `server/routes/auth.js` |
+| 认证 | 9 | `server/routes/auth.js` |
 | 设备 | 9 | `server/routes/devices.js` |
 | 分类 | 4 | `server/routes/categories.js` |
-| 借用（学生端） | 8 | `server/routes/bookings.js` |
-| 管理端（申请 / 用户 / 维护） | 9 | `server/routes/admin.js` |
+| 借用（学生端） | 9 | `server/routes/bookings.js` |
+| 管理端（申请 / 用户 / 维护 / 数据洞察） | 11 | `server/routes/admin.js` |
 | 管理端基础数据与设置（公告 / 院系 / 实验室 / 设置） | 14 | `server/routes/admin-base.js` |
 | 统计 | 5 | `server/routes/stats.js` |
-| AI | 3 | `server/routes/ai.js` |
-| 通知 / 公告 / 信用 / 审计 / 收藏 / 公开设置 | 11 | `server/routes/workspace.js`、`server/routes/favorites.js` |
+| AI（助手 / 动作 / 审批 / 公告 / 知识库） | 14 | `server/routes/ai.js`、`server/routes/knowledge.js` |
+| 通知 / 公告 / 信用 / 审计 / 收藏 / 公开设置 | 12 | `server/routes/workspace.js`、`server/routes/favorites.js` |
 | 上传 | 1 | `server/routes/uploads.js` |
 | 推送 | 4 | `server/routes/push.js` |
 | 账号与系统 | 2 | `server/index.js` |
-| **合计** | **78** | 12 个路由文件 + 入口文件 |
+| **合计** | **94** | 13 个路由文件 + 入口文件 |

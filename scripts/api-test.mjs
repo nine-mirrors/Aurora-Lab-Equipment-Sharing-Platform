@@ -44,6 +44,48 @@ async function request(method, url, { body, token, raw } = {}) {
   return { status: response.status, data }
 }
 
+// 读取某段借期内每天的已占用数量（pending 提交即占用，approved/returning 继续占用）
+async function getReservedDays(token, deviceId, start, end) {
+  const { data } = await request('POST', '/api/bookings/conflict-check', {
+    token,
+    body: { device_id: deviceId, borrow_start: start, borrow_end: end }
+  })
+  assert(data.code === 200, `读取借期占用失败：${data.message}`)
+  return data.data.days
+}
+
+// 按新口径从测试库重算当前在库：总库存 - 借期覆盖今天的 pending/approved/returning 数量
+function getExpectedCurrentStock(deviceId) {
+  const db = JSON.parse(fs.readFileSync(TEST_DB, 'utf-8'))
+  const device = db.devices.find(item => item.id === Number(deviceId))
+  assert(device, '测试库中未找到设备')
+  const today = dateKey()
+  const out = db.bookings.filter(
+    item =>
+      item.device_id === Number(deviceId) &&
+      ['pending', 'approved', 'returning'].includes(item.status) &&
+      item.borrow_start <= today &&
+      item.borrow_end >= today
+  ).length
+  return Number(device.total_qty) - out
+}
+
+// 在目标借期内挑一台真正可用的设备（available=1 只代表今天可借，不代表未来日期可借）
+async function pickBookableDevice(token, start, end, excludeId = null) {
+  const list = await request('GET', '/api/devices?is_active=1&pageSize=100', { token })
+  assert(list.data.code === 200, '设备列表接口失败')
+  for (const device of list.data.data.list) {
+    if (excludeId && device.id === excludeId) continue
+    if (!device.is_active || device.maintenance_status === 'repairing') continue
+    const check = await request('POST', '/api/bookings/conflict-check', {
+      token,
+      body: { device_id: device.id, borrow_start: start, borrow_end: end }
+    })
+    if (check.data.code === 200 && check.data.data.minRemaining > 0) return device
+  }
+  assert(false, '没有在目标借期内可用的设备')
+}
+
 async function step(name, fn) {
   try {
     await fn()
@@ -120,8 +162,8 @@ async function main() {
   let studentId = null
   let adminToken = ''
   let createdDeviceId = null
-  let stockBefore = 0
   let activeStockDeviceId = null
+  let reservedBeforeSubmit = []
   let auxToken = ''
   let auxUserId = null
 
@@ -192,6 +234,50 @@ async function main() {
       }
     })
     assert(data.code === 400, '重复账号未被拒绝')
+  })
+
+  await step('邮箱验证码登录成功', async () => {
+    const code = await emailCode(studentEmail, 'login')
+    const { data } = await request('POST', '/api/auth/login-by-code', {
+      body: { email: studentEmail, code }
+    })
+    assert(data.code === 200, `验证码登录失败：${data.message}`)
+    assert(data.data?.token, '验证码登录未返回 token')
+    assert(data.data.user.role === 'student', '验证码登录返回的角色不正确')
+  })
+
+  await step('错误的邮箱验证码登录被拒绝', async () => {
+    await emailCode('admin@lab.edu.cn', 'login')
+    const { data } = await request('POST', '/api/auth/login-by-code', {
+      body: { email: 'admin@lab.edu.cn', code: '000000' }
+    })
+    assert(data.code === 400, '错误验证码未被拒绝')
+  })
+
+  await step('未获取验证码时登录被拒绝', async () => {
+    const { data } = await request('POST', '/api/auth/login-by-code', {
+      body: { email: '2023001@lab.edu.cn', code: '123456' }
+    })
+    assert(data.code === 400, '未获取验证码仍可登录')
+  })
+
+  await step('过期的邮箱验证码登录被拒绝', async () => {
+    const email = '2023002@lab.edu.cn'
+    const code = await emailCode(email, 'login')
+
+    // 直接改写临时库把验证码置为已过期，重启服务使其进入内存
+    stopServer()
+    const raw = JSON.parse(fs.readFileSync(TEST_DB, 'utf-8'))
+    const record = (raw.codes || []).find(item => item.email === email && item.type === 'login')
+    if (record) record.expires_at = Date.now() - 1000
+    fs.writeFileSync(TEST_DB, JSON.stringify(raw, null, 2), 'utf-8')
+    startServer()
+    await waitForServer()
+
+    const { data } = await request('POST', '/api/auth/login-by-code', {
+      body: { email, code }
+    })
+    assert(data.code === 400, '过期验证码未被拒绝')
   })
 
   await step('学生访问管理员接口返回 403', async () => {
@@ -273,7 +359,12 @@ async function main() {
     const device = list.data.data.list.find(item => item.available_qty >= 2)
     assert(device, '没有可用设备')
     activeStockDeviceId = device.id
-    stockBefore = device.available_qty
+    reservedBeforeSubmit = await getReservedDays(
+      studentToken,
+      device.id,
+      dateKey(1),
+      dateKey(4)
+    )
 
     const { data } = await request('POST', '/api/bookings', {
       token: studentToken,
@@ -286,6 +377,19 @@ async function main() {
     })
     assert(data.code === 200, `申请失败：${data.message}`)
     assert(data.data.status === 'pending', '新申请状态不是待审核')
+
+    const reservedAfterSubmit = await getReservedDays(
+      studentToken,
+      device.id,
+      dateKey(1),
+      dateKey(4)
+    )
+    reservedAfterSubmit.forEach((day, index) => {
+      assert(
+        day.reserved === reservedBeforeSubmit[index].reserved + 1,
+        `${day.date} 未在提交时占用借期`
+      )
+    })
   })
 
   await step('同一设备重复申请被拒绝', async () => {
@@ -323,6 +427,7 @@ async function main() {
   })
 
   let bookingId = null
+  let reservedBaseline = []
 
   await step('管理员待审核列表包含该申请', async () => {
     const { data } = await request(
@@ -336,11 +441,17 @@ async function main() {
     bookingId = item.id
   })
 
-  await step('审批通过后库存正确扣减', async () => {
+  await step('审批通过不重复占用借期，未来预约不提前扣减今日库存', async () => {
     const detailBefore = await request('GET', `/api/devices/${activeStockDeviceId}`, {
       token: adminToken
     })
     const before = detailBefore.data.data.available_qty
+    reservedBaseline = await getReservedDays(
+      studentToken,
+      activeStockDeviceId,
+      dateKey(1),
+      dateKey(4)
+    )
 
     const { data } = await request('PATCH', `/api/admin/bookings/${bookingId}/audit`, {
       token: adminToken,
@@ -352,41 +463,113 @@ async function main() {
     const detailAfter = await request('GET', `/api/devices/${activeStockDeviceId}`, {
       token: adminToken
     })
-    assert(detailAfter.data.data.available_qty === before - 1, '库存未扣减')
+    const after = detailAfter.data.data.available_qty
+    // 借期明天才开始：未来预约只占用日期，不应提前扣减当前在库
+    assert(after === before, '未来借期不应提前扣减当前在库数量')
+    const expected = getExpectedCurrentStock(activeStockDeviceId)
+    assert(after === expected, `当前在库应按今日占用重算，期望 ${expected}，实际 ${after}`)
+
+    const reservedAfter = await getReservedDays(
+      studentToken,
+      activeStockDeviceId,
+      dateKey(1),
+      dateKey(4)
+    )
+    assert(reservedAfter.length === reservedBaseline.length, '借期占用天数不一致')
+    reservedAfter.forEach((day, index) => {
+      assert(
+        day.reserved === reservedBaseline[index].reserved,
+        `${day.date} 审批后不应重复占用借期`
+      )
+    })
   })
 
-  await step('学生申请归还后进入归还审核', async () => {
-    const { data } = await request('PATCH', `/api/bookings/${bookingId}/return`, {
+  await step('学生取件后申请归还并进入归还审核', async () => {
+    const futureBookingId = bookingId
+    const device = await pickBookableDevice(
+      studentToken,
+      dateKey(),
+      dateKey(2),
+      activeStockDeviceId
+    )
+    const stockBeforeDay = device.available_qty
+
+    const create = await request('POST', '/api/bookings', {
+      token: studentToken,
+      body: {
+        device_id: device.id,
+        borrow_start: dateKey(),
+        borrow_end: dateKey(2),
+        purpose: '用于归还流程测试'
+      }
+    })
+    assert(create.data.code === 200, `当天借用申请失败：${create.data.message}`)
+    bookingId = create.data.data.id
+
+    const approve = await request('PATCH', `/api/admin/bookings/${bookingId}/audit`, {
+      token: adminToken,
+      body: { action: 'approve' }
+    })
+    assert(approve.data.code === 200, `当天借用审批失败：${approve.data.message}`)
+    assert(approve.data.data.pickup_code, '审批后未生成取件码')
+
+    // 取件码只作记录：不传码也应能确认取件
+    const pickup = await request('PATCH', `/api/bookings/${bookingId}/pickup`, {
       token: studentToken,
       body: {}
     })
-    assert(data.code === 200 && data.data.status === 'returning', '归还申请状态不正确')
-  })
+    assert(pickup.data.code === 200 && pickup.data.data.picked_up_at, '取件确认失败')
 
-  await step('管理员确认归还后库存回补', async () => {
-    const detailBefore = await request('GET', `/api/devices/${activeStockDeviceId}`, {
-      token: adminToken
+    const returnApply = await request('PATCH', `/api/bookings/${bookingId}/return`, {
+      token: studentToken,
+      body: {}
     })
-    const before = detailBefore.data.data.available_qty
+    assert(
+      returnApply.data.code === 200 && returnApply.data.data.status === 'returning',
+      '归还申请状态不正确'
+    )
+    const returnCode = returnApply.data.data.return_code
+    assert(returnCode, '归还申请未生成归还码')
 
-    const { data } = await request(
+    const detail = await request('GET', `/api/devices/${device.id}`, { token: adminToken })
+    const before = detail.data.data.available_qty
+
+    // 归还码必须输入且正确，未传码不得直接核验通过
+    const missingCode = await request(
       'PATCH',
       `/api/admin/bookings/${bookingId}/return-audit`,
       { token: adminToken, body: { action: 'approve' } }
     )
-    assert(data.code === 200 && data.data.status === 'returned', '归还审核失败')
+    assert(missingCode.data.code === 400, '未输入归还码仍允许核验通过')
 
-    const detailAfter = await request('GET', `/api/devices/${activeStockDeviceId}`, {
+    const audit = await request(
+      'PATCH',
+      `/api/admin/bookings/${bookingId}/return-audit`,
+      { token: adminToken, body: { action: 'approve', code: returnCode } }
+    )
+    assert(audit.data.code === 200 && audit.data.data.status === 'returned', '归还审核失败')
+
+    const detailAfter = await request('GET', `/api/devices/${device.id}`, {
       token: adminToken
     })
-    assert(detailAfter.data.data.available_qty === before + 1, '库存未回补')
-    assert(detailAfter.data.data.available_qty === stockBefore, '库存未恢复到申请前')
+    const after = detailAfter.data.data.available_qty
+    assert(after === before + 1, '归还核验后今日在库未释放')
+    assert(after === stockBeforeDay, '归还后今日在库未回到申请前')
+
+    const futureReturn = await request('PATCH', `/api/bookings/${futureBookingId}/return`, {
+      token: studentToken,
+      body: {}
+    })
+    assert(futureReturn.data.code === 400, '未取件的预约仍允许发起归还')
   })
 
   await step('拒绝申请并记录拒绝原因', async () => {
-    const list = await request('GET', '/api/devices?available=1&pageSize=50', { token: studentToken })
-    const device = list.data.data.list.find(item => item.id !== activeStockDeviceId)
-    assert(device, '没有第二台可用设备')
+    const device = await pickBookableDevice(
+      studentToken,
+      dateKey(2),
+      dateKey(6),
+      activeStockDeviceId
+    )
 
     const apply = await request('POST', '/api/bookings', {
       token: studentToken,
@@ -564,10 +747,7 @@ async function main() {
     const tokenA = auxToken
     const idA = auxUserId
 
-    const list = await request('GET', '/api/devices?is_active=1&available=1&pageSize=50', {
-      token: tokenA
-    })
-    const device = list.data.data.list[0]
+    const device = await pickBookableDevice(tokenA, dateKey(1), dateKey(3))
     const apply = await request('POST', '/api/bookings', {
       token: tokenA,
       body: {
@@ -828,13 +1008,27 @@ async function main() {
   })
 
   await step('普通用户注销成功后无法登录', async () => {
-    const remove = await request('DELETE', `/api/admin/users/${studentId}`, {
+    const account = `del${suffix}`
+    const email = `${account}@test.edu.cn`
+    const code = await emailCode(email)
+    const register = await request('POST', '/api/auth/register', {
+      body: {
+        account,
+        name: '注销测试用户',
+        email,
+        password: 'abc12345',
+        email_code: code
+      }
+    })
+    assert(register.data.code === 200, `注销测试用户注册失败：${register.data.message}`)
+
+    const remove = await request('DELETE', `/api/admin/users/${register.data.data.user.id}`, {
       token: adminToken
     })
     assert(remove.data.code === 200, `注销失败：${remove.data.message}`)
 
     const login = await request('POST', '/api/auth/login', {
-      body: { account: studentAccount, password: 'abc12345' }
+      body: { account, password: 'abc12345' }
     })
     assert(login.data.code === 400, '注销后的账号仍可登录')
   })

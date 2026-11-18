@@ -12,6 +12,7 @@
 | BeakerLoader | `src/components/common/BeakerLoader.vue` | 品牌化烧杯加载动画 | `progress`、`size`、`shake` | - |
 | BrandMark | `src/components/common/BrandMark.vue` | 品牌标识 | `size`、`glow`、`mono` | - |
 | CursorLab | `src/components/common/CursorLab.vue` | 自定义光标实验效果 | - | - |
+| DeviceThumb | `src/components/common/DeviceThumb.vue` | 设备缩略图：有图显示图片，无图按分类渲染线性示意图 | `category`、`image` | - |
 | EmptyState | `src/components/common/EmptyState.vue` | 空状态占位 | `title`、`description`、`actionText`、`compact` | `action` |
 | ErrorPage | `src/components/common/ErrorPage.vue` | 403/404/500 错误页 | `code`、`title`、`description`、`accent` | - |
 | PageHeader | `src/components/common/PageHeader.vue` | 页面标题区 | `title`、`description`、`eyebrow` | 插槽 `actions` |
