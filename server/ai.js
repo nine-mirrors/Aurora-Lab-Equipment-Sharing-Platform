@@ -1,9 +1,20 @@
 import { getDB } from './db.js'
 import { actionView, createAction } from './ai-actions.js'
-import { checkBookingAvailability, currentStock } from './services/booking-service.js'
+import {
+  checkBookingAvailability,
+  currentStock,
+  isMaintenanceBlocked,
+  maintenanceBlockMessage
+} from './services/booking-service.js'
 import { buildKnowledgeContext } from './knowledge/index.js'
 import { extractKeywords, normalizeText } from './knowledge/tokenizer.js'
-import { queryProfile, recommendDevices } from './device-match.js'
+import {
+  DOMAIN_HINTS,
+  queryProfile,
+  recommendDevices,
+  scoreDevice
+} from './device-match.js'
+import { getNumberSetting } from './settings.js'
 
 const PROVIDERS = {
   qwen: {
@@ -70,8 +81,15 @@ export function buildContext(user) {
   const today = localDate()
   const activeDevices = db.devices.filter(item => Number(item.is_active))
   const totalQty = activeDevices.reduce((sum, item) => sum + Number(item.total_qty || 0), 0)
+  // 是否停借统一问 booking-service：repairing 默认停，pending 由后台开关控制
+  const blockedMap = new Map(activeDevices.map(item => [item.id, isMaintenanceBlocked(db, item)]))
+  // 停借设备即使库表还留着 available_qty，也不能算进“可借”，否则 AI 会回答成全部可用
   const availableQty = activeDevices.reduce(
-    (sum, item) => sum + Number(item.available_qty || 0),
+    (sum, item) => sum + (blockedMap.get(item.id) ? 0 : availableOf(item)),
+    0
+  )
+  const maintenanceQty = activeDevices.reduce(
+    (sum, item) => sum + (blockedMap.get(item.id) ? Number(item.total_qty || 0) : 0),
     0
   )
   const myAll = db.bookings.filter(item => item.user_id === user.id)
@@ -92,27 +110,41 @@ export function buildContext(user) {
 
   const devices = activeDevices
     .slice()
-    .sort((a, b) => Number(b.available_qty) - Number(a.available_qty) || a.id - b.id)
-    .map(item => ({
-      id: item.id,
-      name: item.name,
-      category: item.category,
-      location: item.location || '实验室',
-      available: Number(item.available_qty),
-      total: Number(item.total_qty),
-      description: String(item.description || '').slice(0, 80),
-      image: item.image || '',
-      rating: deviceRating(db, item.id)
-    }))
+    .sort((a, b) => availableOf(b) - availableOf(a) || a.id - b.id)
+    .map(item => {
+      const blocked = blockedMap.get(item.id)
+      return {
+        id: item.id,
+        name: item.name,
+        category: item.category,
+        location: item.location || '实验室',
+        available: blocked ? 0 : availableOf(item),
+        total: Number(item.total_qty),
+        maintenance: blocked ? maintenanceStateOf(item) : 'normal',
+        maintenanceReason: blocked ? item.maintenance_reason || '' : '',
+        bookable: !blocked && availableOf(item) > 0,
+        description: String(item.description || '').slice(0, 80),
+        image: item.image || '',
+        rating: deviceRating(db, item.id)
+      }
+    })
 
   return {
     today,
     user: { name: user.name, role: user.role },
+    rules: {
+      maxBorrowDays: getNumberSetting(db, 'max_borrow_days', 90),
+      maxActiveBookings: getNumberSetting(db, 'max_active_bookings', 3),
+      bookingAdvanceDays: getNumberSetting(db, 'booking_advance_days', 30),
+      maxRenewDays: getNumberSetting(db, 'max_renew_days', 30),
+      overduePenalty: Math.abs(getNumberSetting(db, 'overdue_penalty', -5))
+    },
     overview: {
       deviceCount: activeDevices.length,
       totalQty,
       availableQty,
-      borrowedQty: Math.max(0, totalQty - availableQty),
+      borrowedQty: Math.max(0, totalQty - availableQty - maintenanceQty),
+      maintenanceQty,
       pending: db.bookings.filter(item => item.status === 'pending').length
     },
     myBookings,
@@ -128,6 +160,258 @@ function deviceRating(db, deviceId) {
   if (!reviews.length) return null
   const avg = reviews.reduce((sum, item) => sum + Number(item.review_rating), 0) / reviews.length
   return { score: Math.round(avg * 10) / 10, count: reviews.length }
+}
+
+// 库表用 none / pending / repairing 三种状态；具体是否停借由后台开关决定（见 booking-service）
+function isRepairing(device) {
+  return device?.maintenance_status === 'repairing' || device?.maintenance === 'repairing'
+}
+
+// 维护拦截状态：repairing 是维修中，pending 是报修中（默认停借，可由后台开关放开）
+function maintenanceStateOf(device) {
+  if (device?.maintenance === 'repairing' || device?.maintenance === 'pending') {
+    return device.maintenance
+  }
+  if (isRepairing(device)) return 'repairing'
+  if (device?.maintenance_status === 'pending') return 'pending'
+  return 'normal'
+}
+
+// 停借中的设备（维修中或报修停借）按 0 可借对外展示
+function isBlockedDevice(device) {
+  return device?.blocked === true || device?.maintenance === 'repairing' || device?.maintenance === 'pending' || isRepairing(device)
+}
+
+// 统一“可借数量”口径：维护中的设备一律按 0 计，不信任库表里残留的 available_qty
+function availableOf(device) {
+  if (isBlockedDevice(device)) return 0
+  return Number(device?.available_qty ?? device?.available ?? 0) || 0
+}
+
+// 列表类提问（有哪些设备 / 能借什么 / 设备清单）不做具体型号匹配，直接按库存排序
+const LIST_INTENT_PATTERNS = [
+  /(有哪些|有什么|有啥|都有什么|都有啥|哪些|全部|所有|清单|列表|一览|列一下|列个|看看|看一下|查一下).{0,10}(设备|仪器|器材|装置)/,
+  /(设备|仪器|器材|装置).{0,10}(有哪些|有什么|有啥|哪些|清单|列表|全部|都)/,
+  /(能|可以|可)借.{0,8}(什么|哪些|啥)/,
+  /(什么|哪些|啥).{0,8}(能|可以|可)借/,
+  /^(设备|仪器|器材|装置)(清单|列表|目录)?$/
+]
+
+function isListIntent(text) {
+  const lower = normalizeText(text)
+  if (!lower) return false
+  return LIST_INTENT_PATTERNS.some(pattern => pattern.test(lower))
+}
+
+// 只用于描述兜底的泛词：仅命中这些词不能判定相关
+const GENERIC_MATCH_TOKENS = new Set([
+  '电子',
+  '精密',
+  '数字',
+  '智能',
+  '可编',
+  '编程',
+  '在线',
+  '便携',
+  '工业',
+  '无线',
+  '多路',
+  '双路',
+  '电源',
+  '激光',
+  '模块',
+  '设备',
+  '仪器',
+  '系统',
+  '装置',
+  '工具',
+  '套装',
+  '分析',
+  '测试',
+  '测量',
+  '实验',
+  '记录'
+])
+
+// 相关度过滤：device-match 已经排过序，这里再按词面覆盖率收一刀，
+// 避免「激光雕刻机」带出激光雷达、「电子罗盘」带出电子分析天平这类同词根跨品类结果。
+function isRelevantDevice(device, profile, { allowDescription = false } = {}) {
+  if (!profile?.hasSpecific) return true
+
+  const name = normalizeText(device.name)
+  const query = profile.normalized || ''
+  if (query && (name.includes(query) || query.includes(name))) return true
+
+  // 覆盖率只统计具体词：「逾期记录」里的「记录」不能单独把温湿度记录仪判成相关；
+  // 若整句都是「双路电源」这类泛词，则退回全量词表，避免把真正的需求词误杀
+  const allTokens = (profile.keywords || []).filter(token => token.length >= 2)
+  const specificTokens = allTokens.filter(token => !GENERIC_MATCH_TOKENS.has(token))
+  const tokens = specificTokens.length ? specificTokens : allTokens
+  if (tokens.length) {
+    const hits = tokens.filter(token => name.includes(token)).length
+    // 命中一部分核心词才算相关；只沾到「电子 / 电源 / 激光」一个词的不算
+    if (hits / tokens.length >= 0.4) return true
+  }
+
+  // 设备类型尾词（如「示波器」）至少 3 字时，问题里提到也算相关，覆盖「混合信号示波器」这类同类型不同型号
+  const tail = name.slice(-3)
+  if (tail.length >= 3 && !GENERIC_MATCH_TOKENS.has(tail) && query.includes(tail)) return true
+
+  // 只认查询词本身足够具体的领域别名（如「电子测量」「嵌入式」）；
+  // 「电源」「激光」这类两字泛词不能单独放行，否则 UPS、激光雷达会被带进来
+  const specificAlias = (profile.aliases || []).some(group => {
+    const specificTerm = group.terms.some(term => {
+      const value = normalizeText(term)
+      return value.length >= 3 && query.includes(value)
+    })
+    if (!specificTerm) return false
+    return group.patterns.some(pattern => {
+      const value = normalizeText(pattern)
+      return value.length >= 3 && !GENERIC_MATCH_TOKENS.has(value) && name.includes(value)
+    })
+  })
+  if (specificAlias) return true
+
+  // 描述兜底只用于「测电压用什么」这类非常规说法：至少两个有效词，或一个 3 字以上具体词
+  if (allowDescription) {
+    const haystack = `${name} ${normalizeText(device.description || '')}`
+    const meaningful = tokens.filter(token => !GENERIC_MATCH_TOKENS.has(token))
+    const longHit = meaningful.some(token => token.length >= 3 && haystack.includes(token))
+    const descHits = meaningful.filter(token => haystack.includes(token)).length
+    if (longHit || descHits >= 2) return true
+  }
+
+  return false
+}
+
+function hintDevices(query, devices) {
+  const lower = normalizeText(query)
+  const hints = DOMAIN_HINTS.filter(item =>
+    item.terms.some(term => lower.includes(normalizeText(term)))
+  )
+  if (!hints.length) return []
+  return devices.filter(device => {
+    const name = normalizeText(device.name)
+    return hints.some(item => item.patterns.some(pattern => name.includes(normalizeText(pattern))))
+  })
+}
+
+/**
+ * 统一的推荐入口：先走 device-match 打分，再按相关度过滤，最后截断。
+ * 列表类问题直接返回库存最多的设备，避免「有哪些设备」被具体词匹配过滤成空数组。
+ */
+function pickRelevantDevices(query, devices, limit = 3, options = {}) {
+  const list = Array.isArray(devices)
+    ? devices.filter(
+        item => item.maintenance !== 'repairing' && item.maintenance !== 'pending' && !isRepairing(item)
+      )
+    : []
+  const count = Math.max(1, Number(limit) || 3)
+  const bookable = list.filter(item => availableOf(item) > 0)
+
+  const byAvailability = () =>
+    (bookable.length ? bookable : list)
+      .slice()
+      .sort((a, b) => availableOf(b) - availableOf(a))
+      .slice(0, count)
+
+  if (!query || isListIntent(query)) return byAvailability()
+
+  const profile = queryProfile(query)
+  if (!profile.hasSpecific) return byAvailability()
+
+  const strong = recommendDevices(query, list, Math.max(count * 4, 12), options)
+    .filter(item => isRelevantDevice(item, profile))
+    .slice(0, count)
+  if (strong.length) return strong
+
+  // 弱匹配兜底：名称没直接命中、但描述里有多个有效词
+  const weak = list
+    .map(device => ({
+      device,
+      ...scoreDevice(device, profile, { categoryHints: options.categories || [] })
+    }))
+    .filter(item => isRelevantDevice(item.device, profile, { allowDescription: true }))
+    .sort((a, b) => b.score - a.score || availableOf(b.device) - availableOf(a.device))
+    .slice(0, count)
+    .map(item => item.device)
+  if (weak.length) return weak
+
+  // 最后再用口语词表兜底（如「测电压」→ 万用表）
+  return hintDevices(query, bookable.length ? bookable : list)
+    .sort((a, b) => availableOf(b) - availableOf(a))
+    .slice(0, count)
+}
+
+function formatRules(rules) {
+  return `当前借用规则（实时取自平台设置）：\n· 单次借用最长 ${rules.maxBorrowDays} 天\n· 同时进行中的申请最多 ${rules.maxActiveBookings} 条\n· 最多可提前 ${rules.bookingAdvanceDays} 天预约\n· 单次续借最长 ${rules.maxRenewDays} 天\n· 逾期每天扣 ${rules.overduePenalty} 分信用`
+}
+
+// 规则类问题直接按配置回答，不交给模型自由生成，保证数字与后端 settings 一致。
+// 覆盖面尽量前移：借期 / 并发 / 提前预约 / 续借 / 逾期扣分都在生成前拦截，
+// ruleCorrection 只作为「规则 + 其他诉求混在一句」时的兜底，不再承担主要职责。
+function isRuleQuestion(text) {
+  const lower = normalizeText(text)
+  // 借用/推荐类问题需要查设备，不能在这里截走
+  if (/(帮我借|我要借|我想借|申请借|借一台|借一下|直接借|帮我约|想借)/.test(lower)) return false
+  if (/(推荐|挑一台|适合|选型|有什么设备|哪些设备|设备清单)/.test(lower)) return false
+  // 个人数据类问题（我的申请 / 我逾期了几条 / 我的信用分）交给本地分支按真实记录回答
+  if (/(我的|我在|我目前|我有)/.test(lower) && /(申请|记录|状态|进度|信用|逾期)/.test(lower)) {
+    return false
+  }
+
+  // 直接问规则本体：借用规则 / 借阅规定 / 平台制度 / 信用机制
+  if (/(借用|借阅|续借|逾期|信用|预约).{0,6}(规则|规定|制度|政策|条款|机制)/.test(lower)) {
+    return true
+  }
+  if (
+    /(规则|规定|制度|政策).{0,6}(是什么|有哪些|怎么样|怎么定)/.test(lower) &&
+    /(借|逾期|信用|预约)/.test(lower)
+  ) {
+    return true
+  }
+
+  return (
+    // 借期 / 天数 / 期限 / 时长
+    /(借|借用|借阅).{0,8}(多久|几天|多少天|多长时间|多长|期限|上限|最多|最长)/.test(lower) ||
+    /(多久|几天|多少天|多长时间|多长).{0,6}(能|可以|可).{0,4}借/.test(lower) ||
+    /(单次|一次|每次|最长|最多|上限).{0,8}(借|借用|借阅).{0,10}(天|台|条|次)/.test(lower) ||
+    // 并发 / 数量上限
+    /(同时|并发|一次|单次).{0,8}(借|申请|借用).{0,8}(几台|几个|几条|多少台|多少条|上限)/.test(
+      lower
+    ) ||
+    /(最多|上限|限制).{0,6}(同时|并发)/.test(lower) ||
+    // 提前预约
+    /(提前|预约).{0,10}(多久|几天|多少天|多长时间|多长|上限|最长)/.test(lower) ||
+    // 续借
+    /(续借|延期|延长).{0,10}(多久|几天|多少天|多长时间|几次|次数|上限|最长|最多)/.test(lower) ||
+    // 逾期 / 信用扣分
+    /(逾期|超期).{0,10}(扣|罚|多少分|怎么算|怎么处理|影响)/.test(lower) ||
+    /(信用分|信用).{0,8}(扣|罚|多少分|怎么算|如何计算)/.test(lower)
+  )
+}
+
+// 云端回答里若仍出现与配置不符的规则数字，追加一段权威口径做纠正
+function ruleCorrection(text, rules) {
+  if (!rules) return ''
+  const source = String(text || '')
+  const mismatched = []
+
+  const check = (pattern, actual, label) => {
+    const match = source.match(pattern)
+    if (!match) return
+    const value = Number(match[1])
+    if (Number.isFinite(value) && value !== actual) mismatched.push(label)
+  }
+
+  check(/单次[^。\n]{0,10}?(?:最长|最多)?[^\d\n]{0,4}(\d+)\s*天/, rules.maxBorrowDays, '单次借用最长天数')
+  check(/(?:同时|并发)[^。\n]{0,10}?(\d+)\s*条/, rules.maxActiveBookings, '并发申请上限')
+  check(/提前[^\d\n]{0,4}(\d+)\s*天/, rules.bookingAdvanceDays, '提前预约天数')
+  check(/续借[^\d\n]{0,6}(\d+)\s*天/, rules.maxRenewDays, '单次续借天数')
+  check(/逾期[^\d\n]{0,8}扣[^\d\n]{0,4}(\d+)\s*分/, rules.overduePenalty, '逾期扣分')
+
+  if (!mismatched.length) return ''
+  return `\n\n更正：${mismatched.join('、')}与平台当前设置不一致，以以下配置为准 —— 单次借用最长 ${rules.maxBorrowDays} 天、同时最多 ${rules.maxActiveBookings} 条申请、最多提前 ${rules.bookingAdvanceDays} 天预约、单次续借最长 ${rules.maxRenewDays} 天、逾期每天扣 ${rules.overduePenalty} 分信用。`
 }
 
 // 设备推荐统一走 device-match.js：名称精确命中优先，领域别名次之，
@@ -146,6 +430,18 @@ function statusText(status) {
   )
 }
 
+// 判断用户是否点名了某台设备：完整型号优先，也接受 4 字以上的名称前缀（如「电子罗盘」「精密台钳」）
+function isDeviceMentioned(text, name) {
+  const source = String(text || '')
+  const label = String(name || '')
+  if (!label) return false
+  if (source.includes(label)) return true
+  for (let length = Math.min(label.length - 1, 6); length >= 4; length -= 1) {
+    if (source.includes(label.slice(0, length))) return true
+  }
+  return false
+}
+
 function localReply(text, context) {
   const message = String(text || '').trim()
   const lower = message.toLowerCase()
@@ -156,6 +452,11 @@ function localReply(text, context) {
     return {
       reply: `你好，${context.user.name}。我是极光实验室智能助手，可以帮你挑设备、查申请进度、解释借用/续借/归还规则。\n\n当前平台共有 ${context.overview.deviceCount} 台在册设备，${context.overview.availableQty} 台可借。你可以直接问：“推荐一台做嵌入式实验的设备”。`
     }
+  }
+
+  // 规则类问题优先用配置回答，避免被后面的“逾期”“借用流程”分支截走
+  if (context.rules && isRuleQuestion(message)) {
+    return { reply: formatRules(context.rules) }
   }
 
   if (/我的申请|进度|审核|到哪一步|状态/.test(lower)) {
@@ -177,6 +478,10 @@ function localReply(text, context) {
     return {
       reply: `平台会按借用到期日自动标记逾期。逾期记录会影响个人信用分，并在管理员端高亮提醒。\n\n你当前有 ${overdue.length} 条逾期记录。建议尽快在「我的申请」中提交归还申请；如果确有困难，可以联系实验室管理员说明情况。`
     }
+  }
+
+  if (/(单次|最多|最长|同时|提前|上限).*(天|条|次)|借.*(多少天|几天)/.test(lower)) {
+    if (context.rules) return { reply: formatRules(context.rules) }
   }
 
   if (/续借|延长|延期/.test(lower)) {
@@ -203,8 +508,52 @@ function localReply(text, context) {
     }
   }
 
-  if (/推荐|挑|适合|选|有什么|找|帮我/.test(lower)) {
-    const devices = recommendDevices(message, context.devices, 3, {
+  // 「有哪些设备 / 能借什么」直接列库存，不按具体型号过滤
+  if (isListIntent(message)) {
+    const devices = pickRelevantDevices(message, context.devices, 6, {
+      categories: context.knowledgeCategories
+    })
+    if (!devices.length) {
+      return { reply: '当前没有可借设备，可以稍后再来看看或联系实验室管理员。' }
+    }
+    const lines = devices.map(
+      (item, index) =>
+        `${index + 1}. ${item.name}（${item.category}）· 可借 ${item.available}/${item.total} 台 · ${item.location}`
+    )
+    return {
+      reply: `当前可借设备（展示前 ${devices.length} 台，完整清单可在「设备大厅」查看）：\n\n${lines.join('\n')}`,
+      deviceNames: devices.map(item => item.name)
+    }
+  }
+
+  // 点名了具体设备时先按真实库存/维护状态回答，不能被后面的泛化推荐覆盖
+  const namedDevices = context.devices.filter(item => isDeviceMentioned(message, item.name))
+  if (namedDevices.length) {
+    const lines = namedDevices.slice(0, 5).map(item => {
+      if (item.maintenance === 'repairing') {
+        return `· ${item.name}：维护中，暂不可借${item.maintenanceReason ? `（${item.maintenanceReason}）` : ''}`
+      }
+      if (item.maintenance === 'pending') {
+        return `· ${item.name}：报修中，暂不可借${item.maintenanceReason ? `（${item.maintenanceReason}）` : ''}`
+      }
+      return `· ${item.name}：当前可借 ${item.available} 台，位于 ${item.location}`
+    })
+    const hasRepairing = namedDevices.some(item => item.maintenance === 'repairing')
+    const hasRepairPending = namedDevices.some(item => item.maintenance === 'pending')
+    return {
+      reply: `${lines.join('\n')}${
+        hasRepairing ? '\n\n维护中的设备需要等管理员恢复后才能提交借用申请。' : ''
+      }${
+        hasRepairPending
+          ? '\n\n报修中的设备需要等管理员处理完成后才能提交借用申请。'
+          : ''
+      }`,
+      deviceNames: namedDevices.map(item => item.name)
+    }
+  }
+
+  if (/推荐|挑|适合|选|有什么|有没有|找|帮我|用什么|用啥|用哪种|怎么测|如何测|咋测/.test(lower)) {
+    const devices = pickRelevantDevices(message, context.devices, 3, {
       categories: context.knowledgeCategories
     })
     if (!devices.length) {
@@ -322,6 +671,10 @@ function buildSystemPrompt() {
   return `你是「极光 · 实验室设备共享平台」的智能助手，服务于高校实验室设备借用场景。
 请使用简体中文，回答简洁、务实、有步骤感，不要编造不存在的设备、价格、政策或用户数据。
 推荐设备时优先使用系统提供的候选设备，并使用设备完整名称；最多推荐 3 台，匹配不足时少推荐，不要用同分类但不同用途的设备凑数。
+借用天数、并发申请上限、提前预约天数、续借天数与逾期扣分一律以【平台数据】中的 rules 为准，禁止凭记忆编造。
+设备数据中的 maintenance 为 repairing 时必须回答“维护中、暂不可借”，并说明 maintenanceReason，不得给出可借结论；available 已按维护状态扣除。
+判断“可借数量”只能用 available 字段，不能拿 total 或分类总数推断；maintenanceDevices 里的设备一律不可借。
+用户询问“有哪些/清单”类问题时，按工具返回的设备完整列出；数量过多无法全部列出时，明确标注“以下为部分示例”。
 涉及设备操作、故障与安全规范时，优先依据系统提供的 [手册N] 原文，并在句末标注来源编号。`
 }
 
@@ -331,17 +684,31 @@ function buildPromptContext(context, knowledge, suggestedDevices) {
   const payload = {
     today: context.today,
     user: context.user,
+    rules: context.rules,
     overview: context.overview,
     myBookings: context.myBookings,
     myTotal: context.myTotal,
-    suggestedDevices: suggestedDevices.map(item => ({
+    recommendedDevices: suggestedDevices.map(item => ({
       id: item.id,
       name: item.name,
       category: item.category,
       available: item.available,
       total: item.total,
-      location: item.location
-    }))
+      location: item.location,
+      maintenance: item.maintenance || 'normal',
+      maintenanceReason: item.maintenanceReason || ''
+    })),
+    maintenanceDevices: context.devices
+      .filter(item => item.maintenance === 'repairing' || item.maintenance === 'pending')
+      .map(item => ({
+        id: item.id,
+        name: item.name,
+        category: item.category,
+        location: item.location,
+        status: item.maintenance === 'repairing' ? '维护中' : '报修中',
+        maintenanceReason: item.maintenanceReason || '',
+        bookable: false
+      }))
   }
 
   const knowledgeBlock = knowledge?.text
@@ -423,35 +790,55 @@ function addDaysKey(key, days) {
 function inventoryRows(keyword, onlyAvailable = true) {
   const db = getDB()
   const profile = queryProfile(keyword)
+  const listIntent = isListIntent(keyword)
+  const active = db.devices.filter(item => Number(item.is_active))
+  // 可借数量与停借状态都从 booking-service 的统一口径来，避免 AI 说可借而提交 409
+  const blockedMap = new Map(active.map(item => [item.id, isMaintenanceBlocked(db, item)]))
+  // 用户点名了设备时，即使它维护中/无库存也要返回，否则会被误判成“平台没有这台设备”
+  const named = profile.normalized
+    ? new Set(
+        active
+          .filter(item => profile.normalized.includes(normalizeText(item.name)))
+          .map(item => item.id)
+      )
+    : new Set()
 
-  return db.devices
-    .filter(item => Number(item.is_active))
-    .filter(item => !onlyAvailable || Number(item.available_qty) > 0)
-    .filter(item => !onlyAvailable || item.maintenance_status !== 'repairing')
+  return active
+    .filter(
+      item =>
+        !onlyAvailable ||
+        ((!blockedMap.get(item.id) && availableOf(item) > 0) || named.has(item.id))
+    )
+    .filter(item => !onlyAvailable || !blockedMap.get(item.id) || named.has(item.id))
     .filter(item => {
-      if (!profile.hasSpecific) return true
-      const haystack = normalizeText(
-        [item.name, item.category, item.description, item.location].filter(Boolean).join(' ')
-      )
-      if (profile.keywords.some(token => haystack.includes(token))) return true
-      return profile.aliases.some(group =>
-        group.patterns.some(pattern => haystack.includes(pattern))
-      )
+      if (listIntent || !profile.hasSpecific) return true
+      if (named.has(item.id)) return true
+      // 先用打分器判定强命中，再按词面覆盖率收一刀：
+      // 避免“激光雕刻机”带出激光雷达，“电子测量”带出电子罗盘、可编程电源等无关设备
+      return scoreDevice(item, profile).strong && isRelevantDevice(item, profile)
     })
-    .sort((a, b) => Number(b.available_qty) - Number(a.available_qty))
+    .sort(
+      (a, b) =>
+        Number(named.has(b.id)) - Number(named.has(a.id)) ||
+        availableOf(b) - availableOf(a)
+    )
     .slice(0, 6)
-    .map(item => ({
-      id: item.id,
-      name: item.name,
-      category: item.category,
-      location: item.location || '实验室',
-      available: Number(item.available_qty),
-      total: Number(item.total_qty),
-      maintenance: item.maintenance_status || 'normal',
-      description: item.description || '',
-      image: item.image || '',
-      rating: deviceRating(db, item.id)
-    }))
+    .map(item => {
+      const blocked = blockedMap.get(item.id)
+      return {
+        id: item.id,
+        name: item.name,
+        category: item.category,
+        location: item.location || '实验室',
+        available: blocked ? 0 : availableOf(item),
+        total: Number(item.total_qty),
+        maintenance: blocked ? maintenanceStateOf(item) : 'normal',
+        maintenanceReason: blocked ? item.maintenance_reason || '' : '',
+        description: item.description || '',
+        image: item.image || '',
+        rating: deviceRating(db, item.id)
+      }
+    })
 }
 
 // 只生成草稿，不做任何落库操作；真正的提交在用户确认后走 /api/ai/actions/:id/confirm
@@ -464,8 +851,8 @@ function draftBooking(user, args) {
   const device = db.devices.find(item => item.id === Number(args.device_id))
   if (!device) return { ok: false, message: '设备不存在，请先查询库存' }
   if (!Number(device.is_active)) return { ok: false, message: '该设备已下架，暂时无法借用' }
-  if (device.maintenance_status === 'repairing') {
-    return { ok: false, message: `该设备正在维护：${device.maintenance_reason || '请稍后再试'}` }
+  if (isMaintenanceBlocked(db, device)) {
+    return { ok: false, message: maintenanceBlockMessage(device) }
   }
 
   const borrowStart = String(args.borrow_start || '').trim()
@@ -475,6 +862,19 @@ function draftBooking(user, args) {
   }
   if (borrowEnd < borrowStart) return { ok: false, message: '归还日期不能早于借用日期' }
   if (borrowStart < localDate()) return { ok: false, message: '借用开始日期不能早于今天' }
+
+  // 草稿阶段就按当前 settings 校验，避免生成一个确认时才被 409 打回的申请
+  const maxBorrowDays = getNumberSetting(db, 'max_borrow_days', 90)
+  const advanceDays = getNumberSetting(db, 'booking_advance_days', 30)
+  if (borrowStart > addDaysKey(localDate(), advanceDays)) {
+    return { ok: false, message: `最多只能提前 ${advanceDays} 天预约` }
+  }
+  const durationDays = Math.round(
+    (new Date(`${borrowEnd}T00:00:00`) - new Date(`${borrowStart}T00:00:00`)) / 86400000
+  )
+  if (durationDays > maxBorrowDays) {
+    return { ok: false, message: `单次借用时长不能超过 ${maxBorrowDays} 天` }
+  }
   // 只在借期从今天开始时校验当前在库；未来日期交给区间占用校验
   if (borrowStart === localDate() && currentStock(device, db) <= 0) {
     return { ok: false, message: '该设备当前没有可借库存' }
@@ -506,10 +906,16 @@ function draftBooking(user, args) {
 function executeTool(name, args, { user, context }) {
   if (name === 'query_device_inventory') {
     const rows = inventoryRows(args.keyword, args.only_available !== false)
+    const repairing = rows.filter(item => item.maintenance === 'repairing').length
+    const bookable = rows.filter(
+      item => item.maintenance !== 'repairing' && item.available > 0
+    ).length
     return {
       ok: true,
       title: args.keyword ? `查询「${args.keyword}」库存` : '查询设备库存',
-      detail: rows.length ? `找到 ${rows.length} 台可借设备` : '没有匹配的可借设备',
+      detail: rows.length
+        ? `找到 ${rows.length} 台设备（可借 ${bookable} 台${repairing ? `，维护中 ${repairing} 台` : ''}）`
+        : '没有匹配的设备',
       data: { devices: rows },
       devices: rows
     }
@@ -517,7 +923,7 @@ function executeTool(name, args, { user, context }) {
 
   if (name === 'recommend_devices') {
     const limit = Math.min(3, Math.max(1, Number(args.limit) || 3))
-    const rows = recommendDevices(String(args.need || ''), context.devices, limit, {
+    const rows = pickRelevantDevices(String(args.need || ''), context.devices, limit, {
       categories: context.knowledgeCategories
     })
     return {
@@ -580,7 +986,8 @@ function buildToolPrompt(today) {
 3. create_booking：仅当用户明确要“借/申请”，且设备、起止日期已确定时才调用；该工具只生成草稿，不会直接提交，调用后请提示用户点击确认卡片完成提交。
 4. 调用工具前先用一句话说明你正在做什么。日期统一使用 YYYY-MM-DD，今天是 ${today}，归还日期为最后一天（含当天）。
 5. 不要声称已经提交成功；提交必须由用户确认。回答保持简洁、有步骤感，不要编造价格、政策或不存在的设备。
-6. 如果上下文提供了 [手册N] 片段，涉及设备操作、故障或安全规范时优先依据手册原文，并在句末标注来源编号。`
+6. 如果上下文提供了 [手册N] 片段，涉及设备操作、故障或安全规范时优先依据手册原文，并在句末标注来源编号。
+7. 用户点名的设备若不在推荐设备中，必须先调用 query_device_inventory（only_available=false）确认是否存在与维护状态，不得直接断言平台没有该设备。maintenanceDevices 中的设备一律回答“维护中，暂不可借”。`
 }
 
 async function callProvider(providerId, messages, promptContext) {
@@ -628,12 +1035,14 @@ async function callProvider(providerId, messages, promptContext) {
   }
 }
 
-function matchDevices(reply, context) {
-  const names = new Set()
-  context.devices.forEach(device => {
-    if (reply.includes(device.name)) names.add(device.name)
-  })
-  return context.devices.filter(device => names.has(device.name)).slice(0, 4)
+function matchDevices(reply, context, query = '') {
+  const profile = query ? queryProfile(query) : null
+  return context.devices
+    .filter(device => {
+      if (!reply.includes(device.name)) return false
+      return !profile?.hasSpecific || isRelevantDevice(device, profile)
+    })
+    .slice(0, 4)
 }
 
 function clamp(value, min, max) {
@@ -693,9 +1102,13 @@ function localReview({ booking, device, user, stats, conflictDate }) {
     risks.push('设备已下架，当前不可借出')
   }
 
-  if (device.maintenance_status === 'repairing') {
+  if (isMaintenanceBlocked(getDB(), device)) {
     recommendation = 'reject'
-    risks.push(`设备正在维护：${device.maintenance_reason || '设备检修'}`)
+    risks.push(
+      maintenanceStateOf(device) === 'pending'
+        ? `设备报修中：${device.maintenance_reason || '等待管理员处理'}`
+        : `设备正在维护：${device.maintenance_reason || '设备检修'}`
+    )
   }
 
   if (booking.borrow_start <= localDate() && currentStock(device, getDB()) <= 0) {
@@ -879,7 +1292,9 @@ function buildReviewContext(bookingId) {
     device: device
       ? {
           active: Boolean(Number(device.is_active)),
-          maintenance: device.maintenance_status,
+          maintenance: isMaintenanceBlocked(getDB(), device)
+            ? maintenanceStateOf(device)
+            : 'normal',
           maintenanceReason: device.maintenance_reason || '',
           total: device.total_qty,
           available: device.available_qty,
@@ -1242,10 +1657,24 @@ export async function chat({ messages, provider = 'qwen', user }) {
     .map(item => ({ role: item.role, content: String(item.content || '').slice(0, 2000) }))
 
   const lastUser = [...history].reverse().find(item => item.role === 'user')?.content || ''
+
+  // 规则类问题直接用 settings 生成答案，模型无从改写数字
+  if (isRuleQuestion(lastUser)) {
+    return {
+      reply: formatRules(context.rules),
+      devices: [],
+      sources: [],
+      provider: 'local',
+      providerLabel: '平台规则',
+      model: 'rule-based',
+      notice: ''
+    }
+  }
+
   const chain = providerChain(provider)
   const knowledge = await selectKnowledge(lastUser)
   context.knowledgeCategories = knowledge.categories
-  const suggestions = recommendDevices(lastUser, context.devices, 3, {
+  const suggestions = pickRelevantDevices(lastUser, context.devices, 3, {
     categories: knowledge.categories
   })
   const promptContext = buildPromptContext(context, knowledge, suggestions)
@@ -1254,7 +1683,7 @@ export async function chat({ messages, provider = 'qwen', user }) {
     ? suggestions
     : fallback.deviceNames?.length
       ? context.devices.filter(item => fallback.deviceNames.includes(item.name))
-      : matchDevices(fallback.reply, context)
+      : matchDevices(fallback.reply, context, lastUser)
 
   if (!chain.length) {
     return {
@@ -1272,9 +1701,12 @@ export async function chat({ messages, provider = 'qwen', user }) {
   for (const target of chain) {
     try {
       const result = await callProvider(target.id, history, promptContext)
+      const fromReply = matchDevices(result.reply, context, lastUser)
       return {
-        reply: result.reply,
-        devices: mergeDevices(suggestions, matchDevices(result.reply, context)),
+        // 模型若写了与配置不符的规则数字，这里追加权威口径
+        reply: `${result.reply}${ruleCorrection(result.reply, context.rules)}`,
+        // 与流式回答同一口径：正文点名过的设备优先，推荐候选只做兜底
+        devices: fromReply.length ? mergeDevices(fromReply) : mergeDevices(suggestions),
         sources: knowledge.sources,
         provider: target.id,
         providerLabel: target.label,
@@ -1446,6 +1878,7 @@ async function runCloudAgent({
   onEvent,
   signal,
   promptContext,
+  query = '',
   suggestedDevices = [],
   fallbackText = ''
 }) {
@@ -1475,13 +1908,25 @@ async function runCloudAgent({
   }
 
   const finish = model => {
-    const merged = mergeDevices(
-      [...devices.values()],
-      suggestedDevices,
-      matchDevices(seen, context)
-    )
+    // 查询结果优先：工具确认过的设备就是本轮答案引用的设备。
+    // 没有工具结果时按回答正文匹配，最后才回落到推荐候选，避免跨分类推荐混进查询结果。
+    const fromTools = [...devices.values()]
+    const fromReply = matchDevices(seen, context, query)
+    const merged = fromTools.length
+      ? mergeDevices(fromTools)
+      : fromReply.length
+        ? mergeDevices(fromReply)
+        : mergeDevices(suggestedDevices)
 
     return { devices: merged, action, model, toolRounds, content: seen }
+  }
+
+  // 回答已经流式发出，无法回改；若规则数字与配置冲突，补一段更正保证最终口径正确
+  const applyRuleCorrection = async () => {
+    const correction = ruleCorrection(seen, context.rules)
+    if (!correction) return
+    await emitText(correction, onEvent, signal)
+    seen += correction
   }
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
@@ -1499,6 +1944,7 @@ async function runCloudAgent({
         await emitText(supplement, onEvent, signal)
         seen += supplement
       }
+      await applyRuleCorrection()
       return finish(result.model)
     }
 
@@ -1552,14 +1998,17 @@ async function runCloudAgent({
   })
   const finalResult = await streamCompletion(provider, convo, { onDelta, signal })
 
+  await applyRuleCorrection()
   return finish(finalResult.model)
 }
 
-function parseLocalRange(text) {
+function parseLocalRange(text, maxBorrowDays = 90) {
   const source = String(text || '')
   const explicit = [...source.matchAll(/(20\d{2}-\d{2}-\d{2})/g)].map(item => item[1])
   const durationMatch = source.match(/(\d+)\s*天/)
-  const duration = durationMatch ? Math.min(90, Math.max(1, Number(durationMatch[1]))) : 3
+  const duration = durationMatch
+    ? Math.min(maxBorrowDays, Math.max(1, Number(durationMatch[1])))
+    : 3
 
   if (explicit.length >= 2) return { start: explicit[0], end: explicit[1] }
   if (explicit.length === 1) return { start: explicit[0], end: addDaysKey(explicit[0], duration - 1) }
@@ -1631,7 +2080,7 @@ async function runLocalAgent({ lastUser, context, user, onEvent, notice }) {
 
     let device = matchDeviceByText(text, context.devices)
     if (!device) {
-      const [candidate] = recommendDevices(text, context.devices, 1, {
+      const [candidate] = pickRelevantDevices(text, context.devices, 1, {
         categories: context.knowledgeCategories
       })
       device = candidate || null
@@ -1655,7 +2104,7 @@ async function runLocalAgent({ lastUser, context, user, onEvent, notice }) {
       }
     }
 
-    const range = parseLocalRange(text)
+    const range = parseLocalRange(text, context.rules?.maxBorrowDays ?? 90)
     if (!range) {
       return {
         devices: [device],
@@ -1706,9 +2155,9 @@ async function runLocalAgent({ lastUser, context, user, onEvent, notice }) {
   const fallback = localReply(text, context)
   const devices = fallback.deviceNames?.length
     ? context.devices.filter(item => fallback.deviceNames.includes(item.name))
-    : matchDevices(fallback.reply, context)
+    : matchDevices(fallback.reply, context, text)
 
-  if (/推荐|挑|适合|选|有什么|找|帮我/.test(lower)) {
+  if (/推荐|挑|适合|选|有什么|有没有|找|帮我|用什么|用啥|用哪种|怎么测|如何测|咋测/.test(lower)) {
     onEvent({ type: 'step', id: 'local-recommend', label: '正在按需求筛选可借设备…', status: 'running' })
     onEvent({
       type: 'step',
@@ -1730,11 +2179,27 @@ export async function streamChat({ messages, provider = 'qwen', user, onEvent, s
     .map(item => ({ role: item.role, content: String(item.content || '').slice(0, 2000) }))
 
   const lastUser = [...history].reverse().find(item => item.role === 'user')?.content || ''
+
+  // 规则类问题直接读 settings 作答，避免模型凭记忆写死天数/上限
+  if (isRuleQuestion(lastUser)) {
+    onEvent({
+      type: 'meta',
+      provider: 'local',
+      providerLabel: '平台规则',
+      model: 'rule-based',
+      notice: ''
+    })
+    onEvent({ type: 'phase', content: '正在读取平台当前借用规则…' })
+    await emitText(formatRules(context.rules), onEvent, signal)
+    onEvent({ type: 'done' })
+    return
+  }
+
   const chain = providerChain(provider)
   const knowledge = await selectKnowledge(lastUser)
   context.knowledgeCategories = knowledge.categories
 
-  const suggestions = recommendDevices(lastUser, context.devices, 3, {
+  const suggestions = pickRelevantDevices(lastUser, context.devices, 3, {
     categories: knowledge.categories
   })
   const promptContext = buildPromptContext(context, knowledge, suggestions)
@@ -1794,6 +2259,7 @@ export async function streamChat({ messages, provider = 'qwen', user, onEvent, s
         user,
         signal,
         promptContext,
+        query: lastUser,
         suggestedDevices: suggestions,
         fallbackText,
         onEvent: event => {
