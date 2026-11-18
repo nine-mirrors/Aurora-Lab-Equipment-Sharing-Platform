@@ -16,6 +16,7 @@ const LAB_STATUSES = ['open', 'maintenance', 'closed']
 const BOOLEAN_SETTINGS = [
   'allow_self_cancel',
   'maintenance_block_booking',
+  'maintenance_pending_block_booking',
   'ai_review_enabled',
   'notification_email',
   'auto_overdue_reminder'
@@ -25,7 +26,8 @@ const NUMBER_SETTINGS = [
   'max_active_bookings',
   'overdue_penalty',
   'max_renew_days',
-  'booking_advance_days'
+  'booking_advance_days',
+  'due_reminder_days'
 ]
 // 数字设置的合法区间：天数/条数必须为正整数，提前预约允许 0 天，逾期扣分只能是 0 或负数
 const NUMBER_RULES = {
@@ -33,7 +35,41 @@ const NUMBER_RULES = {
   max_active_bookings: { min: 1, max: 20, label: '同时进行中的申请上限需在 1-20 之间' },
   max_renew_days: { min: 1, max: 365, label: '单次续借最长天数需在 1-365 之间' },
   booking_advance_days: { min: 0, max: 365, label: '提前预约天数需在 0-365 之间' },
+  due_reminder_days: { min: 1, max: 365, label: '借用到期提醒提前天数需在 1-365 之间' },
   overdue_penalty: { min: -100, max: 0, label: '逾期扣分需在 -100 到 0 之间' }
+}
+// 老库可能没有这些设置项：后台读取时补齐，保证管理员能在设置页直接修改
+const SETTING_DEFAULTS = {
+  due_reminder_days: {
+    value: '3',
+    label: '借用到期提醒提前天数',
+    description: '距到期日不足该天数时，在 AI 悬浮球和通知中心提醒'
+  },
+  maintenance_pending_block_booking: {
+    value: '1',
+    label: '设备报修即停借',
+    description:
+      '开启后，学生一经报修设备就显示「报修中」并立即停止借用；关闭后只有管理员开始维修（维护中）才停借'
+  }
+}
+
+function ensureSettingDefaults(db) {
+  if (!Array.isArray(db.settings)) db.settings = []
+  let created = false
+  Object.entries(SETTING_DEFAULTS).forEach(([key, meta]) => {
+    if (db.settings.some(item => item.key === key)) return
+    db.settings.push({
+      id: nextId('settings'),
+      key,
+      value: meta.value,
+      label: meta.label,
+      description: meta.description,
+      updated_by: '系统默认',
+      updated_at: new Date().toISOString()
+    })
+    created = true
+  })
+  return created
 }
 
 // ---------- 公告 ----------
@@ -322,12 +358,16 @@ router.delete('/admin/labs/:id', admin, (req, res) => {
 
 // ---------- 系统设置 ----------
 router.get('/admin/settings', admin, (req, res) => {
-  const list = [...(getDB().settings || [])].sort((a, b) => a.id - b.id)
+  const db = getDB()
+  if (ensureSettingDefaults(db)) saveDB()
+  const list = [...(db.settings || [])].sort((a, b) => a.id - b.id)
   ok(res, { list, total: list.length })
 })
 
 router.put('/admin/settings/:key', admin, (req, res) => {
   const db = getDB()
+  // 老库缺少默认设置项时先补齐，避免「设置项不存在」导致管理员无法保存
+  if (ensureSettingDefaults(db)) saveDB()
   const record = (db.settings || []).find(item => item.key === req.params.key)
   if (!record) return fail(res, '设置项不存在', 404)
   if (req.body?.value === undefined || req.body?.value === null) {

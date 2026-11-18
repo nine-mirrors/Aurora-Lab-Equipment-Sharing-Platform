@@ -12,7 +12,7 @@ import ApplyStatsGrid from './components/ApplyStatsGrid.vue'
 import ApplyReviewDrawer from './components/ApplyReviewDrawer.vue'
 import RejectBookingDialog from './components/RejectBookingDialog.vue'
 import RejectReturnDialog from './components/RejectReturnDialog.vue'
-import { downloadCsv } from '@/utils/csv'
+import { csvFilename, downloadCsv } from '@/utils/csv'
 import { useDebounce } from '@/composables/useDebounce'
 
 const loading = ref(true)
@@ -432,12 +432,13 @@ async function confirmReturn(row) {
   let code
   try {
     const result = await ElMessageBox.prompt(
-      `确认「${row.user_name}」已归还「${row.device_name}」？归还码：${row.return_code || '—'}（可留空，输入则进行核验）`,
+      `确认「${row.user_name}」已归还「${row.device_name}」？请核对归还码：${row.return_code || '—'}`,
       '归还审核',
       {
         confirmButtonText: '确认归还',
         cancelButtonText: '取消',
-        inputPlaceholder: '输入归还码进行核验（可留空）'
+        inputPlaceholder: '请输入学生出示的 6 位归还码',
+        inputValidator: value => /^\d{6}$/.test(String(value || '').trim()) || '请输入 6 位数字归还码'
       }
     )
     code = String(result.value || '').trim()
@@ -447,10 +448,7 @@ async function confirmReturn(row) {
 
   handlingId.value = row.id
   try {
-    const res = await returnAuditBooking(row.id, {
-      action: 'approve',
-      ...(code ? { code } : {})
-    })
+    const res = await returnAuditBooking(row.id, { action: 'approve', code })
     if (res.code !== 200) {
       ElMessage.error(res.message || '归还审核失败')
       return
@@ -533,7 +531,7 @@ async function handleExport() {
     ])
 
     downloadCsv(
-      `申请记录_${activeTab.value}_${new Date().toISOString().slice(0, 10)}.csv`,
+      csvFilename(`申请记录_${activeTab.value}`),
       header,
       exportRows
     )

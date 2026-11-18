@@ -76,7 +76,7 @@ const action = computed(() =>
 
 function deviceStatusText(item) {
   if (isRepairing(item)) return '维护中'
-  if (item?.maintenance_status === 'pending') return '待维修'
+  if (item?.maintenance_status === 'pending') return '报修中'
   if (Number(item?.available_qty)) return '今日可借'
   return '今日已约满'
 }
@@ -188,7 +188,7 @@ watch(detailTab, tab => {
           <span>
             {{ device.category }}
             <template v-if="reviewSummary.rating"> · ★ {{ ratingText }}</template>
-            <em v-if="device.image" class="ai-flag" title="AI 生成示意图，非实拍">
+            <em v-if="device.image" class="ai-flag" v-hover-tip="{ text: 'AI 生成示意图，非实拍', placement: 'top' }">
               AI 生成示意图 · 非实拍
             </em>
           </span>
@@ -254,7 +254,7 @@ watch(detailTab, tab => {
         <div v-if="device.maintenance_status !== 'none'" class="detail-block maint-block">
           <span class="detail-label">维护信息</span>
           <p>
-            {{ isRepairing(device) ? '设备正在维护，新的借用申请已暂停。' : '设备报修已提交，管理员正在安排处理。' }}
+            {{ isRepairing(device) ? '设备正在维护，新的借用申请已暂停。' : '设备报修中，管理员正在处理，暂停借用。' }}
             {{ device.maintenance_reason ? `原因：${device.maintenance_reason}` : '' }}
           </p>
         </div>
@@ -299,7 +299,7 @@ watch(detailTab, tab => {
               <template v-if="!day.empty">
                 <b>{{ Number(day.date.slice(-2)) }}</b>
                 <span class="cal-stock">{{ Number(day.remaining) > 0 ? `余${day.remaining}` : '满' }}</span>
-                <i v-if="day.pending" class="cal-pending" :title="`${day.pending} 条待审核`"></i>
+                <i v-if="day.pending" class="cal-pending" v-hover-tip="{ text: `${day.pending} 条待审核`, placement: 'top' }"></i>
               </template>
             </button>
           </div>

@@ -3,11 +3,12 @@ import { getDB, saveDB } from '../db.js'
 import { requireAuth, publicUser, bumpTokenVersion, maskName } from '../auth.js'
 import { notify, audit } from '../notify.js'
 import { rewardOnTimeReturn, settleOverdueCredit } from '../credit.js'
-import { getBoolSetting } from '../settings.js'
 import {
   checkBookingAvailability,
   currentStock,
   dateKey,
+  isMaintenanceBlocked,
+  rejectPendingBookingsForMaintenance,
   syncDeviceStock
 } from '../services/booking-service.js'
 
@@ -97,16 +98,23 @@ router.patch('/admin/bookings/:id/audit', requireAuth(['admin']), (req, res) => 
   const { action, reason } = req.body || {}
 
   if (action === 'approve') {
+    const today = dateKey()
+    if (booking.borrow_end < today) {
+      return fail(res, '该申请借期已结束，无法通过，请驳回后让学生重新提交', 409)
+    }
+    if (booking.borrow_start < today) {
+      return fail(res, '该申请借用开始日期已过，无法通过，请驳回后让学生重新选择日期', 409)
+    }
     const device = db.devices.find(item => item.id === booking.device_id)
     if (!device) return fail(res, '设备已被删除，无法通过申请')
     if (!Number(device.is_active)) {
       return fail(res, '该设备已下架，请先重新上架后再审批')
     }
-    if (
-      getBoolSetting(db, 'maintenance_block_booking', true) &&
-      device.maintenance_status === 'repairing'
-    ) {
-      return fail(res, '该设备正在维护中，暂时不能通过新的借用申请')
+    if (isMaintenanceBlocked(db, device)) {
+      const reason = device.maintenance_reason ? `（${device.maintenance_reason}）` : ''
+      const prefix =
+        device.maintenance_status === 'pending' ? '该设备报修中' : '该设备正在维护'
+      return fail(res, `${prefix}，暂时不能通过新的借用申请${reason}`, 409)
     }
     const conflictDate = checkBookingAvailability(
       db,
@@ -182,9 +190,13 @@ router.patch('/admin/bookings/:id/return-audit', requireAuth(['admin']), (req, r
   const { action, reason, code } = req.body || {}
 
   if (action === 'approve') {
-    if (booking.return_code && code && String(code) !== String(booking.return_code)) {
-      return fail(res, '归还码不正确，请核对后重试')
+    const expected = String(booking.return_code || '').trim()
+    const provided = String(code || '').trim()
+    if (!expected) {
+      return fail(res, '该申请缺少归还码，请让学生重新提交归还后再核验', 409)
     }
+    if (!provided) return fail(res, '请输入学生归还码后再通过核验')
+    if (provided !== expected) return fail(res, '归还码不正确，请核对后重试')
 
     // 先结算逾期扣分，再登记归还，避免归还后漏扣
     settleOverdueCredit(db)
@@ -192,6 +204,8 @@ router.patch('/admin/bookings/:id/return-audit', requireAuth(['admin']), (req, r
     booking.status = 'returned'
     booking.returned_at = new Date().toISOString()
     booking.return_reject_reason = ''
+    // 归还通过后不再保留上一轮归还驳回原因
+    booking.reason = ''
 
     const reward = rewardOnTimeReturn(db, booking)
 
@@ -219,7 +233,6 @@ router.patch('/admin/bookings/:id/return-audit', requireAuth(['admin']), (req, r
   if (action === 'reject') {
     booking.status = 'approved'
     booking.return_reject_reason = reason || '归还审核未通过'
-    booking.reason = reason || '归还审核未通过'
     notify(booking.user_id, {
       type: 'warn',
       title: '归还审核未通过',
@@ -539,7 +552,11 @@ router.get('/admin/maintenance', requireAuth(['admin']), (req, res) => {
     doneToday: db.maintenance.filter(
       item => item.status === 'done' && String(item.finished_at || '').slice(0, 10) === today
     ).length,
-    repairing: db.devices.filter(item => item.maintenance_status === 'repairing').length
+    repairing: db.devices.filter(item => item.maintenance_status === 'repairing').length,
+    // 报修中且已按开关停借的设备数，便于管理员知道当前有多少设备因报修被冻结
+    pendingBlocked: db.devices.filter(
+      item => item.maintenance_status === 'pending' && isMaintenanceBlocked(db, item)
+    ).length
   }
 
   ok(res, {
@@ -554,6 +571,15 @@ router.get('/admin/maintenance', requireAuth(['admin']), (req, res) => {
         location: item.location,
         maintenance_reason: item.maintenance_reason,
         maintenance_started_at: item.maintenance_started_at
+      })),
+    pendingBlockedDevices: db.devices
+      .filter(item => item.maintenance_status === 'pending' && isMaintenanceBlocked(db, item))
+      .map(item => ({
+        id: item.id,
+        name: item.name,
+        category: item.category,
+        location: item.location,
+        maintenance_reason: item.maintenance_reason
       }))
   })
 })
@@ -580,6 +606,8 @@ router.patch('/admin/maintenance/:id', requireAuth(['admin']), (req, res) => {
       device.maintenance_reason = record.reason
       device.maintenance_started_at = now
       device.updated_at = now
+      // 升级为维修中：自动驳回该设备待审核申请，重复触发幂等
+      rejectPendingBookingsForMaintenance(db, device)
     }
 
     notify(record.user_id, {

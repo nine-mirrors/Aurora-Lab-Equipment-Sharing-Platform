@@ -96,7 +96,7 @@ function close() {
         <p>{{ row.purpose || '未填写' }}</p>
       </div>
 
-      <div v-if="row.reason" class="detail-block">
+      <div v-if="row.reason && row.reason !== row.return_reject_reason" class="detail-block">
         <span class="detail-label">审核意见</span>
         <p class="reason">{{ row.reason }}</p>
       </div>

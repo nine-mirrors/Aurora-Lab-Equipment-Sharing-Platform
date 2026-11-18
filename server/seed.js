@@ -184,7 +184,8 @@ export function buildSeedData() {
     } else if (status === 'approved' || status === 'returning') {
       createdDaysAgo = int(3, 26)
       const start = new Date(Date.now() - createdDaysAgo * DAY + DAY)
-      const span = int(4, 16)
+      // 借期落在今天之后，避免种子数据天然带“已逾期未还”记录，导致演示账号被持续扣分拉黑
+      const span = createdDaysAgo + int(2, 6)
       const end = new Date(start.getTime() + span * DAY)
       borrowStart = dateStr(start)
       borrowEnd = dateStr(end)
@@ -258,8 +259,8 @@ export function buildSeedData() {
     }
 
     if (status === 'approved' && rnd() < 0.18) {
+      // 归还驳回原因只写 return_reject_reason，避免与审核意见重复展示
       booking.return_reject_reason = '设备损坏请联系实验室人员进行赔偿'
-      booking.reason = '设备损坏请联系实验室人员进行赔偿'
     }
 
     bookings.push(booking)
@@ -785,16 +786,29 @@ export function buildSeedData() {
     ['overdue_penalty', '-5', '逾期一天扣减的信用分'],
     ['allow_self_cancel', '1', '允许学生在待审核状态自行取消'],
     ['maintenance_block_booking', '1', '维护中设备禁止提交借用'],
+    [
+      'maintenance_pending_block_booking',
+      '1',
+      '设备报修即停借',
+      '开启后，学生一经报修设备就显示「报修中」并立即停止借用；关闭后只有管理员开始维修（维护中）才停借'
+    ],
     ['ai_review_enabled', '1', '启用 AI 审批建议'],
     ['notification_email', '1', '启用业务邮件通知'],
     ['max_renew_days', '30', '单次续借最长天数'],
     ['booking_advance_days', '30', '可提前预约的最大天数'],
-    ['auto_overdue_reminder', '1', '到期前自动发送逾期提醒']
-  ].map(([key, value, label], index) => ({
+    ['auto_overdue_reminder', '1', '到期前自动发送逾期提醒'],
+    [
+      'due_reminder_days',
+      '3',
+      '借用到期提醒提前天数',
+      '距到期日不足该天数时，在 AI 悬浮球和通知中心提醒'
+    ]
+  ].map(([key, value, label, description], index) => ({
     id: index + 1,
     key,
     value,
     label,
+    description,
     updated_by: '李管理',
     updated_at: isoAt(int(1, 20), 10)
   }))

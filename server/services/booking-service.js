@@ -1,4 +1,5 @@
 import { nextId } from '../db.js'
+import { notify } from '../notify.js'
 import { getBoolSetting, getNumberSetting } from '../settings.js'
 
 // 提交即占用：pending 也计入库存占用，驳回/取消/超时后释放
@@ -24,14 +25,85 @@ function addDaysKey(key, days) {
   return dateKey(date)
 }
 
+/**
+ * 某条申请是否占用 key 这一天的库存。
+ * - pending：只有借期覆盖当天才算占用；借期结束仍未审核的一律视为失效
+ * - approved/returning：借期覆盖当天，或已取件但过了归还日仍未归还（逾期未还，实物仍在外）
+ */
+export function occupiesOn(item, key) {
+  if (!RESERVED_STATUS.includes(item.status)) return false
+  if (item.borrow_start <= key && key <= item.borrow_end) return true
+  return (
+    ['approved', 'returning'].includes(item.status) &&
+    Boolean(item.picked_up_at) &&
+    item.borrow_end < key
+  )
+}
+
+/** 借期已结束但仍待审核：既不占库存，也不应继续占用学生的并发名额 */
+export function isExpiredPending(booking, today = dateKey()) {
+  return booking.status === 'pending' && Boolean(booking.borrow_end) && booking.borrow_end < today
+}
+
+/**
+ * 当前是否有维护类状态在拦截借用（唯一判定口径）。
+ * - repairing：受 maintenance_block_booking 控制，默认开启
+ * - pending（学生已报修、管理员未受理）：受 maintenance_pending_block_booking 控制，默认开启（报修即停借）
+ * 创建申请、管理员审核、AI 草稿预检、列表可借过滤都调用这里，避免各处判定不一致。
+ */
+export function isMaintenanceBlocked(db, device) {
+  if (!device) return false
+  const status = device.maintenance_status || device.maintenance
+  if (status === 'repairing') return getBoolSetting(db, 'maintenance_block_booking', true)
+  if (status === 'pending') {
+    return getBoolSetting(db, 'maintenance_pending_block_booking', true)
+  }
+  return false
+}
+
+/** 维护拦截时给用户看的提示文案，保证创建申请与 AI 草稿的措辞一致 */
+export function maintenanceBlockMessage(device) {
+  const reason = device?.maintenance_reason ? `：${device.maintenance_reason}` : '，请稍后再试'
+  const status = device?.maintenance_status || device?.maintenance
+  if (status === 'pending') return `该设备报修中，暂时不能借用${reason}`
+  return `该设备正在维护：${device?.maintenance_reason || '请稍后再试'}`
+}
+
+// 设备进入报修/维修状态时，自动驳回该设备待审核申请的统一驳回理由
+export const MAINTENANCE_REJECT_REASON = '设备维修中'
+
+/**
+ * 设备进入报修/维修状态时，自动驳回该设备上仍待审核的申请。
+ * - 只处理 status === 'pending'；已通过、归还中、已驳回的一律不动
+ * - 驳回理由写入现有 reason 字段，学生端申请详情可直接看到
+ * - 幂等：重复调用时已没有 pending，不会重复驳回或重复发通知
+ * - 驳回后同步库存；并发名额按「已驳回不占用」口径自动释放
+ */
+export function rejectPendingBookingsForMaintenance(db, device) {
+  if (!db || !device) return []
+  const now = new Date().toISOString()
+  const rejected = []
+  ;(db.bookings || []).forEach(booking => {
+    if (Number(booking.device_id) !== Number(device.id) || booking.status !== 'pending') return
+    booking.status = 'rejected'
+    booking.reason = MAINTENANCE_REJECT_REASON
+    booking.rejected_at = now
+    notify(booking.user_id, {
+      type: 'warn',
+      title: '借用申请未通过',
+      content: `「${booking.device_name || device.name}」设备维修中，你的借用申请已被自动驳回。`,
+      link: `/applyRecord?booking=${booking.id}`
+    })
+    rejected.push(booking)
+  })
+  if (rejected.length) syncDeviceStock(db)
+  return rejected
+}
+
 /** 今天被占用的数量：pending 提交即占用，approved/returning 继续占用，归还审核通过后释放 */
 export function countCurrentOut(db, deviceId, today = dateKey()) {
   return db.bookings.filter(
-    item =>
-      item.device_id === deviceId &&
-      RESERVED_STATUS.includes(item.status) &&
-      item.borrow_start <= today &&
-      item.borrow_end >= today
+    item => item.device_id === deviceId && occupiesOn(item, today)
   ).length
 }
 
@@ -52,16 +124,11 @@ export function peakReserved(db, deviceId) {
   return counts.size ? Math.max(...counts.values()) : 0
 }
 
-/** 今天在库数量（available_qty 的唯一语义，未来/过期预约不占用今天的库存） */
+/** 今天在库数量（available_qty 的唯一语义，未来/过期预约不占用今天的库存，逾期未还继续占用） */
 export function currentStock(device, db, today = dateKey(), excludeId = null) {
   const total = Number(device.total_qty) || 0
   const occupied = db.bookings.filter(
-    item =>
-      item.id !== excludeId &&
-      item.device_id === device.id &&
-      RESERVED_STATUS.includes(item.status) &&
-      item.borrow_start <= today &&
-      item.borrow_end >= today
+    item => item.id !== excludeId && item.device_id === device.id && occupiesOn(item, today)
   ).length
   return Math.max(0, total - occupied)
 }
@@ -91,12 +158,7 @@ export function checkBookingAvailability(db, device, start, end, excludeId = nul
   while (cursor <= last) {
     const key = dateKey(cursor)
     const reserved = db.bookings.filter(
-      item =>
-        item.id !== excludeId &&
-        item.device_id === device.id &&
-        RESERVED_STATUS.includes(item.status) &&
-        item.borrow_start <= key &&
-        item.borrow_end >= key
+      item => item.id !== excludeId && item.device_id === device.id && occupiesOn(item, key)
     ).length
 
     if (reserved >= total) return key
@@ -129,14 +191,11 @@ export function createBooking(db, user, payload) {
   if (!device) return { ok: false, code: 404, message: '设备不存在' }
   if (!Number(device.is_active)) return { ok: false, message: '该设备已下架，无法申请' }
 
-  if (
-    getBoolSetting(db, 'maintenance_block_booking', true) &&
-    device.maintenance_status === 'repairing'
-  ) {
+  if (isMaintenanceBlocked(db, device)) {
     return {
       ok: false,
       code: 409,
-      message: `该设备正在维护：${device.maintenance_reason || '请稍后再试'}`
+      message: maintenanceBlockMessage(device)
     }
   }
 
@@ -171,7 +230,10 @@ export function createBooking(db, user, payload) {
   }
 
   const activeCount = db.bookings.filter(
-    item => item.user_id === user.id && RESERVED_STATUS.includes(item.status)
+    item =>
+      item.user_id === user.id &&
+      RESERVED_STATUS.includes(item.status) &&
+      !isExpiredPending(item, today)
   ).length
   if (activeCount >= maxActiveBookings) {
     return {
@@ -185,7 +247,8 @@ export function createBooking(db, user, payload) {
     item =>
       item.user_id === user.id &&
       item.device_id === device.id &&
-      RESERVED_STATUS.includes(item.status)
+      RESERVED_STATUS.includes(item.status) &&
+      !isExpiredPending(item, today)
   )
   if (duplicated) {
     return { ok: false, code: 409, message: '该设备你已有进行中的申请，请勿重复提交' }

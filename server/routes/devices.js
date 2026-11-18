@@ -6,7 +6,9 @@ import { notify, audit } from '../notify.js'
 import {
   currentStock,
   dateKey,
+  isMaintenanceBlocked,
   peakReserved,
+  rejectPendingBookingsForMaintenance,
   syncDeviceStock
 } from '../services/booking-service.js'
 
@@ -39,6 +41,8 @@ function decorate(db, device) {
   return {
     ...device,
     available_qty: currentStock(device, db),
+    // 维护状态是否真正拦借用（repairing / pending + 后台开关），前端按钮与列表都读这个字段
+    booking_blocked: isMaintenanceBlocked(db, device),
     ...ratingOf(db, device.id)
   }
 }
@@ -73,7 +77,7 @@ router.get('/devices', requireAuth(), (req, res) => {
 
   if (String(available) === '1') {
     list = list.filter(
-      item => Number(item.available_qty) > 0 && item.maintenance_status !== 'repairing'
+      item => Number(item.available_qty) > 0 && !isMaintenanceBlocked(db, item)
     )
   }
 
@@ -135,8 +139,10 @@ router.get('/devices/:id/availability', requireAuth(), (req, res) => {
       date: key,
       reserved: activeList.length,
       pending,
-      // pending 提交即占用，日历剩余量必须一并扣除，避免显示可约但提交被拒
-      remaining: Math.max(0, total - activeList.length - pending)
+      // 停借设备整月都不可约；否则 pending 提交即占用，日历剩余量必须一并扣除
+      remaining: isMaintenanceBlocked(db, device)
+        ? 0
+        : Math.max(0, total - activeList.length - pending)
     })
   }
 
@@ -224,6 +230,9 @@ router.post('/devices/:id/report', requireAuth(), (req, res) => {
     device.updated_at = new Date().toISOString()
   }
 
+  // 设备进入报修状态：自动驳回该设备上仍待审核的申请（重复报修时幂等）
+  rejectPendingBookingsForMaintenance(db, device)
+
   notify(req.user.id, {
     type: 'notice',
     title: '设备报修已提交',
@@ -259,6 +268,8 @@ router.patch('/admin/devices/:id/maintenance', requireAuth(['admin']), (req, res
     device.maintenance_reason = String(reason || '').trim() || '设备检修'
     device.maintenance_started_at = now
     device.updated_at = now
+    // 升级为维修中时同样兜底自动驳回待审核申请（学生已提交报修但未触发到的情况）
+    rejectPendingBookingsForMaintenance(db, device)
     audit(req, {
       action: 'device.maintenance.start',
       targetType: 'device',

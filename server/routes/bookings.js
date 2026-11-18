@@ -217,6 +217,12 @@ router.patch('/bookings/:id/pickup', requireAuth(), (req, res) => {
   if (booking.user_id !== req.user.id) return fail(res, '无权操作该申请', 403)
   if (booking.status !== 'approved') return fail(res, '当前状态无法确认取件')
   if (booking.picked_up_at) return ok(res, booking, '已确认取件')
+  if (booking.borrow_start > dateKey()) {
+    return fail(res, `借用尚未开始（${booking.borrow_start}），暂不能确认取件`)
+  }
+  if (booking.borrow_end < dateKey()) {
+    return fail(res, '借期已结束，无法确认取件，请联系管理员处理')
+  }
 
   // 取件码只作记录与展示，不作为取件校验条件
   booking.picked_up_at = new Date().toISOString()
@@ -244,6 +250,7 @@ router.patch('/bookings/:id/return', requireAuth(), (req, res) => {
   booking.return_requested_at = new Date().toISOString()
   // 重新提交归还时清空上一次的拒绝原因，避免详情页继续展示旧的驳回信息
   booking.return_reject_reason = ''
+  booking.reason = ''
   booking.return_code = booking.return_code || generateCode()
   logBusiness('booking.return', { bookingId: booking.id, userId: req.user.id })
   saveDB()
