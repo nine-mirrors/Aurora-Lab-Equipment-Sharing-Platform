@@ -119,7 +119,7 @@ const paths = computed(() => ICONS[iconKey.value] || ICONS.default)
     v-if="image"
     :src="image"
     :alt="`${category || '设备'}分类示意图（AI 生成，非实拍）`"
-    :title="`${category || '设备'}分类示意图（AI 生成，非实拍）`"
+    v-hover-tip="{ text: `${category || '设备'}分类示意图（AI 生成，非实拍）`, placement: 'top' }"
     class="thumb-img"
     loading="lazy"
     decoding="async"

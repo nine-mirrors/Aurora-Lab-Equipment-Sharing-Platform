@@ -1,6 +1,6 @@
 <!-- 管理端数据总览 -->
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUpdated, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import BaseChart from '@/components/charts/BaseChart.vue'
@@ -343,7 +343,14 @@ async function quickApprove(row) {
   }
 }
 
+// HMR 或旧模块热更新后，格子可能残留原生 title，统一清掉，避免与自绘提示同时出现
+function clearNativeHeatTitles() {
+  document.querySelectorAll('.heat-cell[title]').forEach(el => el.removeAttribute('title'))
+}
+
 onMounted(loadData)
+onMounted(clearNativeHeatTitles)
+onUpdated(clearNativeHeatTitles)
 </script>
 
 <template>
@@ -519,7 +526,16 @@ onMounted(loadData)
                 type="button"
                 class="heat-cell"
                 :class="`level-${heatLevel(cell.borrowed)}`"
-                :title="`${cell.date} · 借出 ${cell.borrowed} 台 · 占库存 ${cell.rate}%`"
+                v-hover-tip="{
+                  variant: 'heatmap',
+                  eyebrow: '当日借用',
+                  title: formatDate(cell.date),
+                  rows: [
+                    { label: '借用台次', value: `${cell.borrowed} 台` },
+                    { label: '占库存', value: `${cell.rate}%` }
+                  ],
+                  placement: 'top'
+                }"
                 :aria-label="`${cell.date} 借出 ${cell.borrowed} 台设备，占库存 ${cell.rate}%`"
               ></button>
             </div>

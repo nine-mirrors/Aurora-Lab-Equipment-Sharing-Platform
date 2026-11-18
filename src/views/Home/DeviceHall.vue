@@ -42,6 +42,22 @@ const sortBy = ref('default')
 const viewMode = ref('grid')
 const onlyFavorite = ref(false)
 
+// 搜索命中为空时，区分“确实没有”与“被仅看可借过滤掉”
+// hiddenMatchCount 由不带 available 条件的探测请求返回，避免把完全无匹配也误判成被筛选
+const hiddenMatchCount = ref(0)
+const searchFilteredEmpty = computed(
+  () =>
+    Boolean(keyword.value.trim()) &&
+    onlyAvailable.value &&
+    !onlyFavorite.value &&
+    hiddenMatchCount.value > 0
+)
+
+function showAllMatches() {
+  onlyAvailable.value = false
+  handleSearch()
+}
+
 const categoryList = ref([])
 const myStatusMap = ref(new Map())
 
@@ -110,6 +126,7 @@ async function loadMine() {
 async function loadDevices() {
   loading.value = true
   loadError.value = false
+  hiddenMatchCount.value = 0
   try {
     const params = {
       name: keyword.value.trim() || undefined,
@@ -140,6 +157,22 @@ async function loadDevices() {
       }
       devices.value = list
       total.value = totalCount
+    }
+
+    // 结果为空时再探测一次：确认是否“存在匹配设备，只是被仅看可借隐藏”
+    if (!onlyFavorite.value && onlyAvailable.value && keyword.value.trim() && !total.value) {
+      try {
+        const probe = await getDeviceList({
+          name: keyword.value.trim(),
+          category: category.value || undefined,
+          is_active: 1,
+          page: 1,
+          pageSize: 1
+        })
+        hiddenMatchCount.value = Number(probe.data?.total || 0)
+      } catch {
+        hiddenMatchCount.value = 0
+      }
     }
 
     syncQuery()
@@ -358,7 +391,7 @@ onMounted(async () => {
             :class="{ active: viewMode === 'grid' }"
             :aria-pressed="viewMode === 'grid'"
             aria-label="卡片视图"
-            title="卡片视图"
+            v-hover-tip="{ text: '卡片视图', placement: 'bottom' }"
             @click="viewMode = 'grid'; syncQuery()"
           >
             <el-icon><Grid /></el-icon>
@@ -368,7 +401,7 @@ onMounted(async () => {
             :class="{ active: viewMode === 'list' }"
             :aria-pressed="viewMode === 'list'"
             aria-label="列表视图"
-            title="列表视图"
+            v-hover-tip="{ text: '列表视图', placement: 'bottom' }"
             @click="viewMode = 'list'; syncQuery()"
           >
             <el-icon><List /></el-icon>
@@ -490,10 +523,22 @@ onMounted(async () => {
       <EmptyState
         v-else-if="!loading"
         class="card"
-        :title="onlyFavorite ? '还没有收藏设备' : '没有找到符合条件的设备'"
-        :description="onlyFavorite ? '点击设备卡片右上角的星标即可收藏，方便下次快速找到' : '试试更换关键词、分类，或关闭「仅看可借」'"
-        :action-text="onlyFavorite ? '查看全部设备' : '重置筛选'"
-        @action="onlyFavorite ? showAllDevices() : handleReset()"
+        :title="
+          onlyFavorite
+            ? '还没有收藏设备'
+            : searchFilteredEmpty
+              ? '存在匹配设备但当前不可借'
+              : '没有找到符合条件的设备'
+        "
+        :description="
+          onlyFavorite
+            ? '点击设备卡片右上角的星标即可收藏，方便下次快速找到'
+            : searchFilteredEmpty
+              ? `「${keyword.trim()}」正在维护或暂时没有可借库存，已被「仅看可借」隐藏。`
+              : '试试更换关键词、分类，或关闭「仅看可借」'
+        "
+        :action-text="onlyFavorite ? '查看全部设备' : searchFilteredEmpty ? '取消「仅看可借」' : '重置筛选'"
+        @action="onlyFavorite ? showAllDevices() : searchFilteredEmpty ? showAllMatches() : handleReset()"
       />
     </div>
 

@@ -53,7 +53,7 @@ function toggleTheme(event) {
     role="switch"
     :aria-checked="ui.isDark"
     :aria-label="ui.isDark ? '深空模式已开启，点击切换到浅色模式' : '浅色模式已开启，点击切换到深空模式'"
-    :title="ui.isDark ? '切换到浅色模式' : '切换到深空模式'"
+    v-hover-tip="{ text: ui.isDark ? '切换到浅色模式' : '切换到深空模式', placement: 'bottom' }"
     data-cursor-label="切换主题"
     @click="toggleTheme"
   >

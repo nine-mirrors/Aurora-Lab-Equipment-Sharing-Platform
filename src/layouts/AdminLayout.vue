@@ -47,7 +47,7 @@ const today = new Date().toLocaleDateString('zh-CN', {
 
     <div class="admin-main">
       <header class="admin-topbar">
-        <button class="mobile-menu" type="button" @click="mobileOpen = true">
+        <button class="mobile-menu" type="button" aria-label="打开导航菜单" @click="mobileOpen = true">
           <el-icon><Menu /></el-icon>
         </button>
 
@@ -73,7 +73,7 @@ const today = new Date().toLocaleDateString('zh-CN', {
           <button
             class="icon-btn ai-entry"
             type="button"
-            title="极光 AI 助手"
+            v-hover-tip="{ text: '极光 AI 助手', placement: 'bottom' }"
             aria-label="打开极光 AI 助手"
             aria-haspopup="dialog"
             @click="ai.openDrawer()"
@@ -83,7 +83,13 @@ const today = new Date().toLocaleDateString('zh-CN', {
 
           <ThemeToggle />
 
-          <button class="icon-btn" type="button" title="通知中心" @click="ui.openNotifications()">
+          <button
+            class="icon-btn"
+            type="button"
+            v-hover-tip="{ text: '通知中心', placement: 'bottom' }"
+            aria-label="通知中心"
+            @click="ui.openNotifications()"
+          >
             <el-icon><Bell /></el-icon>
             <i v-if="notificationStore.unreadCount" class="badge">
               {{ notificationStore.unreadCount > 9 ? '9+' : notificationStore.unreadCount }}

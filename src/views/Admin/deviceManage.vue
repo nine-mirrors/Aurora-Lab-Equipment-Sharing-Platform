@@ -12,6 +12,7 @@ import DeviceThumb from '@/components/common/DeviceThumb.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import DeviceFormDialog from './components/DeviceFormDialog.vue'
 import { useDebounce } from '@/composables/useDebounce'
+import { csvFilename } from '@/utils/csv'
 
 const loading = ref(true)
 const loadError = ref(false)
@@ -56,7 +57,7 @@ function maintenanceTone(row) {
 
 function maintenanceText(row) {
   if (row.maintenance_status === 'repairing') return '维护中'
-  if (row.maintenance_status === 'pending') return '待维修'
+  if (row.maintenance_status === 'pending') return '报修中'
   return '正常'
 }
 
@@ -244,7 +245,7 @@ async function handleExport() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `设备清单_${new Date().toISOString().slice(0, 10)}.csv`
+    link.download = csvFilename('设备清单')
     link.click()
     URL.revokeObjectURL(url)
     ElMessage.success(`已导出 ${rows.length} 条设备数据`)
@@ -411,14 +412,18 @@ onMounted(async () => {
                   <strong>{{ row.name }}</strong>
                   <span>
                     {{ row.location || '未设置存放位置' }}
-                    <em v-if="row.image" class="ai-flag" title="AI 生成示意图，非实拍">AI 图</em>
+                    <em v-if="row.image" class="ai-flag" v-hover-tip="{ text: 'AI 生成示意图，非实拍', placement: 'top' }">AI 图</em>
                   </span>
                 </div>
               </div>
             </template>
           </el-table-column>
 
-          <el-table-column prop="category" label="分类" width="92" />
+          <el-table-column label="分类" width="92">
+            <template #default="{ row }">
+              <span v-hover-tip="{ text: row.category || '', placement: 'top' }">{{ row.category }}</span>
+            </template>
+          </el-table-column>
 
           <el-table-column label="库存" width="132">
             <template #default="{ row }">
@@ -445,9 +450,17 @@ onMounted(async () => {
             </template>
           </el-table-column>
 
-          <el-table-column label="用途说明" min-width="112" show-overflow-tooltip>
+          <el-table-column label="用途说明" min-width="112">
             <template #default="{ row }">
-              <span class="muted">{{ row.description || '暂无描述' }}</span>
+              <span
+                class="muted cell-clip"
+                v-hover-tip="{
+                  variant: 'card',
+                  eyebrow: '用途说明',
+                  text: row.description || '暂无描述',
+                  placement: 'top'
+                }"
+              >{{ row.description || '暂无描述' }}</span>
             </template>
           </el-table-column>
 

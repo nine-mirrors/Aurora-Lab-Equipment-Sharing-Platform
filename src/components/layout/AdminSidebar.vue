@@ -84,7 +84,13 @@ async function logout() {
         </span>
       </router-link>
 
-      <button class="collapse-btn" type="button" :title="ui.sidebarCollapsed ? '展开侧栏' : '收起侧栏'" @click="ui.toggleSidebar()">
+      <button
+        class="collapse-btn"
+        type="button"
+        v-hover-tip="ui.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+        :aria-label="ui.sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+        @click="ui.toggleSidebar()"
+      >
         <el-icon>
           <Expand v-if="ui.sidebarCollapsed" />
           <Fold v-else />
@@ -100,7 +106,7 @@ async function logout() {
         :to="item.path"
         class="nav-item"
         :class="{ active: route.path === item.path }"
-        :title="item.label"
+        v-hover-tip="ui.sidebarCollapsed ? item.label : ''"
         @click="$emit('close')"
       >
         <span class="nav-icon">
@@ -118,7 +124,7 @@ async function logout() {
         to="/admin/adminProfile"
         class="nav-item"
         :class="{ active: route.path === '/admin/adminProfile' }"
-        title="个人中心"
+        v-hover-tip="ui.sidebarCollapsed ? '个人中心' : ''"
         @click="$emit('close')"
       >
         <span class="nav-icon">
@@ -149,7 +155,13 @@ async function logout() {
           <span class="user-name">{{ displayName }}</span>
           <span class="user-role">实验室管理员</span>
         </div>
-        <button class="logout-btn" title="退出登录" @click="logout">
+        <button
+          class="logout-btn"
+          type="button"
+          v-hover-tip="'退出登录'"
+          aria-label="退出登录"
+          @click="logout"
+        >
           <el-icon><SwitchButton /></el-icon>
         </button>
       </div>

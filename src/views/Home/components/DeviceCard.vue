@@ -66,7 +66,7 @@ const stockTone = computed(() => {
       <em
         v-if="device.image"
         class="ai-flag"
-        title="AI 生成示意图，非实拍"
+        v-hover-tip="{ text: 'AI 生成示意图，非实拍', placement: 'top' }"
       >AI 图</em>
       <button
         type="button"
@@ -90,7 +90,7 @@ const stockTone = computed(() => {
         <span v-if="repairing">
           维护中：{{ device.maintenance_reason || '设备检修' }}，暂时停止借用
         </span>
-        <span v-else>已提交报修：{{ device.maintenance_reason || '待管理员处理' }}</span>
+        <span v-else>报修中：{{ device.maintenance_reason || '设备已报修，等待管理员处理' }}</span>
       </div>
 
       <div v-if="device.rating" class="rating-line">

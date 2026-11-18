@@ -252,7 +252,11 @@ onMounted(load)
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="content" label="内容" min-width="220" show-overflow-tooltip />
+      <el-table-column label="内容" min-width="220">
+        <template #default="{ row }">
+          <span v-hover-tip="row.content ? { variant: 'card', eyebrow: '公告内容', text: row.content, placement: 'top' } : ''">{{ row.content }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="状态" width="76">
         <template #default="{ row }">
           <el-switch

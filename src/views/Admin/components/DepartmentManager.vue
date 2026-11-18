@@ -145,7 +145,11 @@ onMounted(load)
     <el-table v-else-if="list.length" :data="list">
       <el-table-column prop="name" label="院系名称" min-width="160" />
       <el-table-column prop="code" label="编码" width="120" />
-      <el-table-column prop="description" label="说明" min-width="240" show-overflow-tooltip />
+      <el-table-column label="说明" min-width="240">
+        <template #default="{ row }">
+          <span v-hover-tip="row.description ? { variant: 'card', eyebrow: '院系说明', text: row.description, placement: 'top' } : ''">{{ row.description }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="140" align="right">
         <template #default="{ row }">
           <el-button size="small" type="primary" plain @click="openEdit(row)">编辑</el-button>

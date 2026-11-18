@@ -377,7 +377,7 @@ async function handleLogout() {
 
       <div class="banner-left">
         <div class="avatar-wrap">
-          <label class="avatar-label" :class="{ loading: uploading }" title="点击更换头像">
+          <label class="avatar-label" :class="{ loading: uploading }" v-hover-tip="{ text: '点击更换头像', placement: 'top' }" aria-label="点击更换头像">
             <el-avatar :size="48" class="profile-avatar" :src="avatarSrc || undefined">
               {{ avatarText }}
             </el-avatar>

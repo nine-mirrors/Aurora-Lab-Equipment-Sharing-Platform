@@ -23,7 +23,7 @@ const map = {
   empty: { text: '暂无库存', tone: 'info' },
   overdue: { text: '已逾期', tone: 'danger' },
   maintenance: { text: '维护中', tone: 'warning' },
-  'repair-pending': { text: '待维修', tone: 'warning' },
+  'repair-pending': { text: '报修中', tone: 'warning' },
   processing: { text: '维修中', tone: 'warning' },
   done: { text: '已修复', tone: 'success' },
   admin: { text: '管理员', tone: 'violet' },

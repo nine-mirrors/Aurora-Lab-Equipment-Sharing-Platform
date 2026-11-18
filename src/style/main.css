@@ -196,6 +196,15 @@ button {
   font-size: 12px;
 }
 
+/* 表格单元格单行截断：完整内容交给悬停气泡，行高不随文案换行增长 */
+.cell-clip {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .kbd {
   display: inline-flex;
   align-items: center;
@@ -1096,5 +1105,230 @@ button {
 
   .el-input-number .el-input__wrapper {
     min-height: 42px !important;
+  }
+}
+
+/* ---------- 自绘悬浮提示（v-hover-tip） ---------- */
+.app-hover-tip {
+  position: fixed;
+  z-index: 3600;
+  max-width: 240px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--bg-inverse);
+  color: var(--text-invert);
+  font-size: 11.5px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.app-hover-tip.is-visible {
+  opacity: 1;
+}
+
+/* 移开鼠标立即消失，不做淡出 */
+.app-hover-tip:not(.is-visible) {
+  transition: none;
+}
+
+.app-hover-tip::before {
+  content: '';
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--bg-inverse);
+}
+
+.app-hover-tip[data-side='right']::before {
+  left: -3px;
+  top: calc(50% - 3.5px);
+  transform: rotate(45deg);
+}
+
+.app-hover-tip[data-side='left']::before {
+  right: -3px;
+  top: calc(50% - 3.5px);
+  transform: rotate(45deg);
+}
+
+.app-hover-tip[data-side='top']::before {
+  bottom: -3px;
+  left: calc(50% - 3.5px);
+  transform: rotate(45deg);
+}
+
+.app-hover-tip[data-side='bottom']::before {
+  top: -3px;
+  left: calc(50% - 3.5px);
+  transform: rotate(45deg);
+}
+
+/* ---------- 结构化卡片提示：和默认深色短提示拉开差异 ---------- */
+.app-hover-tip[data-variant='heatmap'] {
+  max-width: 220px;
+  min-width: 156px;
+  padding: 10px 12px 11px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  box-shadow: 0 1px 2px rgba(13, 33, 25, 0.05), 0 14px 30px -14px rgba(13, 33, 25, 0.3);
+}
+
+.app-hover-tip__eyebrow {
+  margin-bottom: 2px;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+}
+
+.app-hover-tip__title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.app-hover-tip__title::before {
+  content: '';
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+
+.app-hover-tip__rows {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.app-hover-tip__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.app-hover-tip__label {
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.app-hover-tip__value {
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-hover-tip[data-variant='heatmap']::before {
+  width: 9px;
+  height: 9px;
+  border-radius: 0;
+  background: var(--bg-elevated);
+}
+
+.app-hover-tip[data-variant='heatmap'][data-side='top']::before {
+  bottom: -5px;
+  left: calc(50% - 4.5px);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.app-hover-tip[data-variant='heatmap'][data-side='bottom']::before {
+  top: -5px;
+  left: calc(50% - 4.5px);
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+
+.app-hover-tip[data-variant='heatmap'][data-side='left']::before {
+  right: -5px;
+  top: calc(50% - 4.5px);
+  border-top: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.app-hover-tip[data-variant='heatmap'][data-side='right']::before {
+  left: -5px;
+  top: calc(50% - 4.5px);
+  border-bottom: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+
+/* 长文本卡片：用于表格截断文本、拉黑原因等，不二次截断 */
+.app-hover-tip[data-variant='card'] {
+  max-width: 320px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 1px 2px rgba(13, 33, 25, 0.05), 0 14px 30px -14px rgba(13, 33, 25, 0.3);
+}
+
+.app-hover-tip__body {
+  margin-top: 5px;
+  color: var(--text-2);
+}
+
+.app-hover-tip[data-variant='card']::before {
+  width: 9px;
+  height: 9px;
+  border-radius: 0;
+  background: var(--bg-elevated);
+}
+
+.app-hover-tip[data-variant='card'][data-side='top']::before {
+  bottom: -5px;
+  left: calc(50% - 4.5px);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.app-hover-tip[data-variant='card'][data-side='bottom']::before {
+  top: -5px;
+  left: calc(50% - 4.5px);
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+
+.app-hover-tip[data-variant='card'][data-side='left']::before {
+  right: -5px;
+  top: calc(50% - 4.5px);
+  border-top: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.app-hover-tip[data-variant='card'][data-side='right']::before {
+  left: -5px;
+  top: calc(50% - 4.5px);
+  border-bottom: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+
+@media (hover: none) {
+  .app-hover-tip {
+    display: none;
   }
 }

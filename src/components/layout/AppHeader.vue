@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/useUserStore'
 import { useUiStore } from '@/stores/Ui'
 import { useNotificationStore } from '@/stores/Notification'
@@ -46,13 +46,23 @@ const today = new Date().toLocaleDateString('zh-CN', {
   weekday: 'long'
 })
 
-function handleCommand(command) {
+async function handleCommand(command) {
   if (command === 'profile') {
     router.push('/student/profile')
     return
   }
 
   if (command === 'logout') {
+    try {
+      await ElMessageBox.confirm('确定要退出登录吗？', '退出登录', {
+        confirmButtonText: '确认退出',
+        cancelButtonText: '取消',
+        type: 'warning'
+      })
+    } catch {
+      return
+    }
+
     localStorage.removeItem('token')
     localStorage.removeItem('user')
     localStorage.removeItem('rememberUser')
