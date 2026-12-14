@@ -1,4 +1,5 @@
 import { getDB } from './db.js'
+import { checkAvailability } from './lib/availability.js'
 
 const PROVIDERS = {
   qwen: {
@@ -336,26 +337,7 @@ function reviewConflictDate(db, booking) {
   const device = db.devices.find(item => item.id === booking.device_id)
   if (!device) return null
 
-  const total = Number(device.total_qty) || 0
-  const cursor = new Date(`${booking.borrow_start}T00:00:00`)
-  const last = new Date(`${booking.borrow_end}T00:00:00`)
-
-  while (cursor <= last) {
-    const key = localDate(cursor)
-    const reserved = db.bookings.filter(
-      item =>
-        item.id !== booking.id &&
-        item.device_id === booking.device_id &&
-        ['approved', 'returning'].includes(item.status) &&
-        item.borrow_start <= key &&
-        item.borrow_end >= key
-    ).length
-
-    if (reserved >= total) return key
-    cursor.setDate(cursor.getDate() + 1)
-  }
-
-  return null
+  return checkAvailability(db, device, booking.borrow_start, booking.borrow_end, booking.id)
 }
 
 function localReview({ booking, device, user, stats, conflictDate }) {

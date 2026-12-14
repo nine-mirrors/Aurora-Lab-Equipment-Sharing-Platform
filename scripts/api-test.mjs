@@ -309,6 +309,7 @@ async function main() {
   })
 
   let bookingId = null
+  let returnCode = ''
 
   await step('管理员待审核列表包含该申请', async () => {
     const { data } = await request(
@@ -322,7 +323,7 @@ async function main() {
     bookingId = item.id
   })
 
-  await step('审批通过后库存正确扣减', async () => {
+  await step('审批通过后未来预约不提前占用当前库存', async () => {
     const detailBefore = await request('GET', `/api/devices/${activeStockDeviceId}`, {
       token: adminToken
     })
@@ -338,7 +339,7 @@ async function main() {
     const detailAfter = await request('GET', `/api/devices/${activeStockDeviceId}`, {
       token: adminToken
     })
-    assert(detailAfter.data.data.available_qty === before - 1, '库存未扣减')
+    assert(detailAfter.data.data.available_qty === before, '未来预约不应提前扣减当前库存')
   })
 
   await step('学生申请归还后进入归还审核', async () => {
@@ -347,9 +348,11 @@ async function main() {
       body: {}
     })
     assert(data.code === 200 && data.data.status === 'returning', '归还申请状态不正确')
+    assert(data.data.return_code, '归还申请未生成归还码')
+    returnCode = String(data.data.return_code)
   })
 
-  await step('管理员确认归还后库存回补', async () => {
+  await step('管理员确认归还后状态闭环且当前库存不变', async () => {
     const detailBefore = await request('GET', `/api/devices/${activeStockDeviceId}`, {
       token: adminToken
     })
@@ -358,15 +361,15 @@ async function main() {
     const { data } = await request(
       'PATCH',
       `/api/admin/bookings/${bookingId}/return-audit`,
-      { token: adminToken, body: { action: 'approve' } }
+      { token: adminToken, body: { action: 'approve', code: returnCode } }
     )
     assert(data.code === 200 && data.data.status === 'returned', '归还审核失败')
 
     const detailAfter = await request('GET', `/api/devices/${activeStockDeviceId}`, {
       token: adminToken
     })
-    assert(detailAfter.data.data.available_qty === before + 1, '库存未回补')
-    assert(detailAfter.data.data.available_qty === stockBefore, '库存未恢复到申请前')
+    assert(detailAfter.data.data.available_qty === before, '归还审核不应额外改动当前库存')
+    assert(detailAfter.data.data.available_qty === stockBefore, '库存口径应与申请前一致')
   })
 
   await step('拒绝申请并记录拒绝原因', async () => {
@@ -777,6 +780,14 @@ async function main() {
       body: { value: '1' }
     })
     assert(invalid.data.code === 404, '不存在的设置项未被拒绝')
+
+    for (const badValue of ['0', '-1', '366']) {
+      const rejected = await request('PUT', '/api/admin/settings/max_borrow_days', {
+        token: adminToken,
+        body: { value: badValue }
+      })
+      assert(rejected.data.code === 400, `越界借用天数 ${badValue} 未被拒绝`)
+    }
 
     const restore = await request('PUT', '/api/admin/settings/max_active_bookings', {
       token: adminToken,

@@ -4,8 +4,7 @@ import { sendNotificationEmail } from './mailer.js'
 import { getBoolSetting } from './settings.js'
 import { logBusiness } from './logger.js'
 
-// 新增站内通知（不落盘，调用方统一 saveDB）
-export function notify(userId, { type = 'info', title, content, link = '' }) {
+function createRecord(userId, { type = 'info', title, content, link = '' }) {
   const db = getDB()
   if (!Array.isArray(db.notifications)) db.notifications = []
 
@@ -23,20 +22,48 @@ export function notify(userId, { type = 'info', title, content, link = '' }) {
 
   db.notifications.push(record)
   pushToUser(userId, record).catch(() => {})
-
-  if (getBoolSetting(db, 'notification_email', true)) {
-    const user = (db.users || []).find(item => item.id === Number(userId))
-    if (user?.email) {
-      sendNotificationEmail({
-        to: user.email,
-        title,
-        content,
-        link
-      }).catch(() => {})
-    }
-  }
-
   return record
+}
+
+// 邮件开关默认关闭；开启后同一批通知只合并成一封邮件，避免逐条轰炸
+function sendMergedEmail(userIds, { title, content, link = '' }) {
+  const db = getDB()
+  if (!getBoolSetting(db, 'notification_email', false)) return
+
+  const recipients = [
+    ...new Set(
+      (db.users || [])
+        .filter(item => userIds.includes(item.id) && item.email)
+        .map(item => item.email)
+    )
+  ]
+  if (!recipients.length) return
+
+  sendNotificationEmail({
+    to: recipients,
+    title,
+    content,
+    link
+  }).catch(() => {})
+}
+
+// 新增站内通知（不落盘，调用方统一 saveDB）
+export function notify(userId, { type = 'info', title, content, link = '' }, options = {}) {
+  const record = createRecord(userId, { type, title, content, link })
+  if (options.email !== false) {
+    sendMergedEmail([Number(userId)], { title, content, link })
+  }
+  return record
+}
+
+// 面向多个接收人的同一条通知：站内逐人生成，邮件合并为一封
+export function notifyMany(userIds, { type = 'info', title, content, link = '' }, options = {}) {
+  const ids = [...new Set((userIds || []).map(Number).filter(Boolean))]
+  const records = ids.map(id => createRecord(id, { type, title, content, link }))
+  if (options.email !== false) {
+    sendMergedEmail(ids, { title, content, link })
+  }
+  return records
 }
 
 // 写入管理员操作审计日志（不落盘，调用方统一 saveDB）

@@ -1,11 +1,10 @@
 import { Router } from 'express'
 import { getDB } from '../db.js'
 import { requireAuth } from '../auth.js'
+import { ok } from '../http.js'
+import { deviceAvailableQty } from '../lib/availability.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
 
 const DAY = 86400000
 const pad = num => String(num).padStart(2, '0')
@@ -26,7 +25,10 @@ router.get('/overview', requireAuth(), (req, res) => {
 
   const devices = db.devices.filter(item => Number(item.is_active))
   const totalQty = sum(devices, 'total_qty')
-  const availableQty = sum(devices, 'available_qty')
+  const availableQty = devices.reduce(
+    (total, device) => total + deviceAvailableQty(db, device),
+    0
+  )
   const borrowedQty = Math.max(0, totalQty - availableQty)
   const bookings = db.bookings
 
@@ -106,13 +108,14 @@ router.get('/trend', requireAuth(), (req, res) => {
 })
 
 router.get('/categories', requireAuth(), (req, res) => {
-  const devices = getDB().devices.filter(item => Number(item.is_active))
+  const db = getDB()
+  const devices = db.devices.filter(item => Number(item.is_active))
   const map = new Map()
 
   devices.forEach(item => {
     const current = map.get(item.category) || { name: item.category, total: 0, available: 0, count: 0 }
     current.total += Number(item.total_qty)
-    current.available += Number(item.available_qty)
+    current.available += deviceAvailableQty(db, item)
     current.count += 1
     map.set(item.category, current)
   })
@@ -143,13 +146,14 @@ router.get('/utilization', requireAuth(), (req, res) => {
   const list = db.devices
     .filter(item => Number(item.is_active))
     .map(item => {
-      const borrowed = Math.max(0, Number(item.total_qty) - Number(item.available_qty))
+      const available = deviceAvailableQty(db, item)
+      const borrowed = Math.max(0, Number(item.total_qty) - available)
       return {
         id: item.id,
         name: item.name,
         category: item.category,
         total: Number(item.total_qty),
-        available: Number(item.available_qty),
+        available,
         borrowed,
         borrowCount: borrowCountMap.get(item.id) || 0,
         rate: item.total_qty

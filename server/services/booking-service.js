@@ -1,50 +1,14 @@
 import { nextId } from '../db.js'
 import { getBoolSetting, getNumberSetting } from '../settings.js'
+import {
+  checkAvailability,
+  dateKey,
+  addDaysKey,
+  DAY_MS,
+  DATE_RE
+} from '../lib/availability.js'
 
-const RESERVED_STATUS = ['approved', 'returning']
-const DAY_MS = 86400000
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-
-function pad(num) {
-  return String(num).padStart(2, '0')
-}
-
-export function dateKey(date = new Date()) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
-function toDate(value) {
-  return new Date(`${value}T00:00:00`)
-}
-
-function addDaysKey(key, days) {
-  const date = toDate(key)
-  date.setDate(date.getDate() + days)
-  return dateKey(date)
-}
-
-export function checkBookingAvailability(db, device, start, end, excludeId = null) {
-  const total = Number(device.total_qty) || 0
-  const cursor = toDate(start)
-  const last = toDate(end)
-
-  while (cursor <= last) {
-    const key = dateKey(cursor)
-    const reserved = db.bookings.filter(
-      item =>
-        item.id !== excludeId &&
-        item.device_id === device.id &&
-        RESERVED_STATUS.includes(item.status) &&
-        item.borrow_start <= key &&
-        item.borrow_end >= key
-    ).length
-
-    if (reserved >= total) return key
-    cursor.setDate(cursor.getDate() + 1)
-  }
-
-  return null
-}
+export { checkAvailability as checkBookingAvailability, dateKey }
 
 /**
  * 创建借用申请的业务规则（Controller 只负责取参、通知与持久化）。
@@ -76,9 +40,7 @@ export function createBooking(db, user, payload) {
     }
   }
 
-  if (Number(device.available_qty) <= 0) {
-    return { ok: false, message: '该设备当前没有可借库存' }
-  }
+  // 库存是否足够由借用区间冲突判断，未来预约不会提前占用“当前库存”
   if (!borrow_start || !borrow_end) return { ok: false, message: '请选择借用起止日期' }
   if (!DATE_RE.test(borrow_start) || !DATE_RE.test(borrow_end)) {
     return { ok: false, message: '日期格式不正确，应为 YYYY-MM-DD' }
@@ -96,13 +58,13 @@ export function createBooking(db, user, payload) {
   if (borrow_end < borrow_start) return { ok: false, message: '归还日期不能早于借用日期' }
   if (agreement === false) return { ok: false, message: '请先阅读并同意实验室设备借用协议' }
 
-  const duration = toDate(borrow_end) - toDate(borrow_start)
+  const duration = new Date(`${borrow_end}T00:00:00`) - new Date(`${borrow_start}T00:00:00`)
   if (duration > maxBorrowDays * DAY_MS) {
     return { ok: false, message: `单次借用时长不能超过 ${maxBorrowDays} 天` }
   }
 
   const activeCount = db.bookings.filter(
-    item => item.user_id === user.id && ['pending', ...RESERVED_STATUS].includes(item.status)
+    item => item.user_id === user.id && ['pending', 'approved', 'returning'].includes(item.status)
   ).length
   if (activeCount >= maxActiveBookings) {
     return {
@@ -116,13 +78,13 @@ export function createBooking(db, user, payload) {
     item =>
       item.user_id === user.id &&
       item.device_id === device.id &&
-      ['pending', ...RESERVED_STATUS].includes(item.status)
+      ['pending', 'approved', 'returning'].includes(item.status)
   )
   if (duplicated) {
     return { ok: false, code: 409, message: '该设备你已有进行中的申请，请勿重复提交' }
   }
 
-  const conflictDate = checkBookingAvailability(db, device, borrow_start, borrow_end)
+  const conflictDate = checkAvailability(db, device, borrow_start, borrow_end)
   if (conflictDate) {
     return {
       ok: false,
@@ -179,12 +141,12 @@ export function extendBooking(db, booking, newEnd) {
 
   const maxRenewDays = getNumberSetting(db, 'max_renew_days', 30)
   const maxBorrowDays = getNumberSetting(db, 'max_borrow_days', 90)
-  const renewDuration = toDate(newEnd) - toDate(booking.borrow_end)
+  const renewDuration = new Date(`${newEnd}T00:00:00`) - new Date(`${booking.borrow_end}T00:00:00`)
   if (renewDuration > maxRenewDays * DAY_MS) {
     return { ok: false, message: `单次续借不能超过 ${maxRenewDays} 天` }
   }
 
-  const duration = toDate(newEnd) - toDate(booking.borrow_start)
+  const duration = new Date(`${newEnd}T00:00:00`) - new Date(`${booking.borrow_start}T00:00:00`)
   if (duration > maxBorrowDays * DAY_MS) {
     return { ok: false, message: `单次借用总时长不能超过 ${maxBorrowDays} 天` }
   }
@@ -192,7 +154,7 @@ export function extendBooking(db, booking, newEnd) {
   const device = db.devices.find(item => item.id === booking.device_id)
   if (!device) return { ok: false, message: '设备不存在' }
 
-  const conflictDate = checkBookingAvailability(db, device, booking.borrow_start, newEnd, booking.id)
+  const conflictDate = checkAvailability(db, device, booking.borrow_start, newEnd, booking.id)
   if (conflictDate) {
     return {
       ok: false,
@@ -203,3 +165,4 @@ export function extendBooking(db, booking, newEnd) {
 
   return { ok: true, device }
 }
+

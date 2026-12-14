@@ -15,6 +15,11 @@ const { migrateDB } = await import('../../server/migrate.js')
 migrateDB()
 const { getDB } = await import('../../server/db.js')
 const { checkAvailability } = await import('../../server/routes/bookings.js')
+const {
+  currentBorrowedQty,
+  deviceAvailableQty,
+  syncDeviceAvailableQty
+} = await import('../../server/lib/availability.js')
 
 const pad = num => String(num).padStart(2, '0')
 const dateKey = date =>
@@ -97,4 +102,27 @@ test('已拒绝与已取消的记录不占用库存', () => {
   addBooking(9104, offsetKey(30), offsetKey(31), 'cancelled')
 
   assert.equal(checkAvailability(device, offsetKey(30), offsetKey(31)), null)
+})
+
+test('未来预约不提前占用当前可借库存', () => {
+  const device = addDevice(9105, 2)
+  addBooking(9105, offsetKey(5), offsetKey(8), 'approved')
+
+  assert.equal(currentBorrowedQty(db, 9105), 0)
+  assert.equal(deviceAvailableQty(db, device), 2)
+
+  syncDeviceAvailableQty(db, device)
+  assert.equal(device.available_qty, 2)
+})
+
+test('今天仍在借用中的记录才扣减当前库存', () => {
+  const device = addDevice(9106, 2)
+  addBooking(9106, offsetKey(0), offsetKey(2), 'approved')
+  addBooking(9106, offsetKey(0), offsetKey(2), 'returning')
+
+  assert.equal(currentBorrowedQty(db, 9106), 2)
+  assert.equal(deviceAvailableQty(db, device), 0)
+
+  syncDeviceAvailableQty(db, device)
+  assert.equal(device.available_qty, 0)
 })

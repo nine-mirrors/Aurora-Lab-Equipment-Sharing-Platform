@@ -1,14 +1,15 @@
 import { Router } from 'express'
 import { getDB, saveDB, nextId } from '../db.js'
 import { requireAuth } from '../auth.js'
-import { notify, audit } from '../notify.js'
+import { notify, notifyMany, audit } from '../notify.js'
+import { ok, fail } from '../http.js'
+import {
+  reservedCount,
+  deviceAvailableQty,
+  currentBorrowedQty
+} from '../lib/availability.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 function toInt(value) {
   const num = Number(value)
@@ -29,7 +30,11 @@ function ratingOf(db, deviceId) {
 }
 
 function decorate(db, device) {
-  return { ...device, ...ratingOf(db, device.id) }
+  return {
+    ...device,
+    available_qty: deviceAvailableQty(db, device),
+    ...ratingOf(db, device.id)
+  }
 }
 
 router.get('/devices', requireAuth(), (req, res) => {
@@ -60,7 +65,7 @@ router.get('/devices', requireAuth(), (req, res) => {
 
   if (String(available) === '1') {
     list = list.filter(
-      item => Number(item.available_qty) > 0 && item.maintenance_status !== 'repairing'
+      device => deviceAvailableQty(db, device) > 0 && device.maintenance_status !== 'repairing'
     )
   }
 
@@ -91,26 +96,14 @@ router.get('/devices/:id/availability', requireAuth(), (req, res) => {
   const days = []
   for (let day = 1; day <= daysInMonth; day += 1) {
     const key = `${year}-${pad(monthIndex)}-${pad(day)}`
-    const activeList = db.bookings.filter(
-      item =>
-        item.device_id === device.id &&
-        ['approved', 'returning'].includes(item.status) &&
-        item.borrow_start <= key &&
-        item.borrow_end >= key
-    )
-    const pending = db.bookings.filter(
-      item =>
-        item.device_id === device.id &&
-        item.status === 'pending' &&
-        item.borrow_start <= key &&
-        item.borrow_end >= key
-    ).length
+    const reserved = reservedCount(db, device.id, key)
+    const pending = reservedCount(db, device.id, key, null, ['pending'])
 
     days.push({
       date: key,
-      reserved: activeList.length,
+      reserved,
       pending,
-      remaining: Math.max(0, total - activeList.length)
+      remaining: Math.max(0, total - reserved)
     })
   }
 
@@ -204,16 +197,13 @@ router.post('/devices/:id/report', requireAuth(), (req, res) => {
     content: `「${device.name}」的报修已提交，管理员会尽快处理。`,
     link: '/devices'
   })
-  db.users
-    .filter(item => item.role === 'admin')
-    .forEach(admin => {
-      notify(admin.id, {
-        type: 'warn',
-        title: '新的设备报修',
-        content: `${req.user.name} 报修「${device.name}」：${record.reason}。`,
-        link: '/admin/maintenance'
-      })
-    })
+  const adminIds = db.users.filter(item => item.role === 'admin').map(item => item.id)
+  notifyMany(adminIds, {
+    type: 'warn',
+    title: '新的设备报修',
+    content: `${req.user.name} 报修「${device.name}」：${record.reason}。`,
+    link: '/admin/maintenance'
+  })
 
   saveDB()
   ok(res, record, '报修已提交，管理员会尽快处理')
@@ -327,11 +317,12 @@ router.post('/admin/devices', requireAuth(['admin']), (req, res) => {
 })
 
 router.put('/admin/devices/:id', requireAuth(['admin']), (req, res) => {
-  const device = getDB().devices.find(item => item.id === Number(req.params.id))
+  const db = getDB()
+  const device = db.devices.find(item => item.id === Number(req.params.id))
   if (!device) return fail(res, '设备不存在', 404)
 
   const { name, category, description, total_qty, location, is_active, image } = req.body || {}
-  const borrowed = Math.max(0, Number(device.total_qty) - Number(device.available_qty))
+  const borrowed = currentBorrowedQty(db, device.id)
 
   if (name) device.name = String(name).trim()
   if (category) device.category = String(category).trim()
@@ -346,8 +337,9 @@ router.put('/admin/devices/:id', requireAuth(['admin']), (req, res) => {
       return fail(res, `该设备当前借出 ${borrowed} 台，总数不能小于借出数量`)
     }
     device.total_qty = total
-    device.available_qty = total - borrowed
   }
+
+  device.available_qty = Math.max(0, Number(device.total_qty) - borrowed)
 
   device.updated_at = new Date().toISOString()
   audit(req, {

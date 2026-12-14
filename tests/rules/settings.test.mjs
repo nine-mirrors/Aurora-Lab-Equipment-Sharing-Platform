@@ -16,10 +16,16 @@ test('读取字符串设置，缺失时使用默认值', () => {
   assert.equal(getSetting(db, 'not_exists', 'fallback'), 'fallback')
 })
 
-test('读取数字设置，空值与 0 回落到默认值', () => {
+test('读取数字设置，空值回落默认值且 0 是合法配置', () => {
   assert.equal(getNumberSetting(db, 'max_borrow_days', 90), 45)
   assert.equal(getNumberSetting(db, 'max_active_bookings', 1), 3)
   assert.equal(getNumberSetting(db, 'not_exists', 5), 5)
+
+  const zeroDB = { settings: [{ key: 'max_borrow_days', value: '0' }] }
+  assert.equal(getNumberSetting(zeroDB, 'max_borrow_days', 90), 0)
+
+  const invalidDB = { settings: [{ key: 'max_borrow_days', value: 'abc' }] }
+  assert.equal(getNumberSetting(invalidDB, 'max_borrow_days', 90), 90)
 })
 
 test('读取布尔设置，支持 1/0 与 true/false', () => {

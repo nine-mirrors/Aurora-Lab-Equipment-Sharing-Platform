@@ -2,13 +2,9 @@ import { Router } from 'express'
 import { getDB, saveDB, nextId } from '../db.js'
 import { requireAuth } from '../auth.js'
 import { audit } from '../notify.js'
+import { ok, fail } from '../http.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 const admin = requireAuth(['admin'])
 const ANNOUNCEMENT_LEVELS = ['info', 'warning', 'important']
@@ -27,6 +23,13 @@ const NUMBER_SETTINGS = [
   'max_renew_days',
   'booking_advance_days'
 ]
+const NUMBER_SETTING_RULES = {
+  max_borrow_days: { min: 1, max: 365, label: '单次借用最长天数' },
+  max_active_bookings: { min: 1, max: 20, label: '同时进行中的申请上限' },
+  overdue_penalty: { min: -100, max: 0, label: '逾期每天扣减的信用分' },
+  max_renew_days: { min: 1, max: 90, label: '单次续借最长天数' },
+  booking_advance_days: { min: 1, max: 365, label: '可提前预约的最大天数' }
+}
 
 // ---------- 公告 ----------
 router.get('/admin/announcements', admin, (req, res) => {
@@ -333,8 +336,15 @@ router.put('/admin/settings/:key', admin, (req, res) => {
     }
     value = ['1', 'true'].includes(value.toLowerCase()) ? '1' : '0'
   } else if (NUMBER_SETTINGS.includes(record.key)) {
-    if (!Number.isFinite(Number(value))) return fail(res, '数字设置必须是有效数字')
-    value = String(Number(value))
+    const rule = NUMBER_SETTING_RULES[record.key]
+    const num = Number(value)
+    if (!Number.isFinite(num) || !Number.isInteger(num)) {
+      return fail(res, '数字设置必须是整数')
+    }
+    if (rule && (num < rule.min || num > rule.max)) {
+      return fail(res, `${rule.label}需在 ${rule.min} 至 ${rule.max} 之间`)
+    }
+    value = String(num)
   } else if (!value) {
     return fail(res, '设置值不能为空')
   }

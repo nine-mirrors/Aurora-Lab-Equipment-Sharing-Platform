@@ -5,6 +5,7 @@ import { notify } from '../notify.js'
 import { rewardOnReview } from '../credit.js'
 import { getBoolSetting } from '../settings.js'
 import { logBusiness } from '../logger.js'
+import { ok, fail } from '../http.js'
 import {
   checkBookingAvailability,
   createBooking,
@@ -13,11 +14,6 @@ import {
 } from '../services/booking-service.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 function generateCode() {
   return String(Math.floor(100000 + Math.random() * 900000))
@@ -139,7 +135,10 @@ router.patch('/bookings/:id/pickup', requireAuth(), (req, res) => {
   if (booking.picked_up_at) return ok(res, booking, '已确认取件')
 
   const { code } = req.body || {}
-  if (booking.pickup_code && String(code || '') !== String(booking.pickup_code)) {
+  if (!booking.pickup_code) {
+    return fail(res, '取件码尚未生成，请联系管理员', 409)
+  }
+  if (String(code || '').trim() !== String(booking.pickup_code)) {
     return fail(res, '取件码不正确，请核对后重试')
   }
 
@@ -187,13 +186,6 @@ router.post('/bookings/:id/review', requireAuth(), (req, res) => {
   logBusiness('booking.review', { bookingId: booking.id, userId: req.user.id, rating: score })
 
   rewardOnReview(db, booking)
-
-  const device = db.devices.find(item => item.id === booking.device_id)
-  if (device) {
-    device.rating_total = Number(device.rating_total || 0) + score
-    device.rating_count = Number(device.rating_count || 0) + 1
-    device.rating = Math.round((device.rating_total / device.rating_count) * 10) / 10
-  }
 
   saveDB()
   ok(res, booking, '感谢你的评价')

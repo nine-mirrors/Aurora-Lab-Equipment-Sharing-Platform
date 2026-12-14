@@ -1,4 +1,5 @@
 import { getDB, saveDB } from './db.js'
+import { syncDeviceAvailableQty } from './lib/availability.js'
 
 function makeCode() {
   return String(Math.floor(100000 + Math.random() * 900000))
@@ -175,6 +176,11 @@ export function migrateDB() {
     db.meta.updated_at = new Date().toISOString()
     changed = true
   }
+
+  // 统一库存口径：存量数据按“今天仍在借用中”重新校正可借数量
+  db.devices.forEach(device => {
+    if (syncDeviceAvailableQty(db, device)) changed = true
+  })
 
   if (changed) saveDB()
 }

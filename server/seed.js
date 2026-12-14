@@ -10,6 +10,7 @@ import {
   REVIEW_COMMENTS,
   STUDENTS
 } from './base-data.js'
+import { syncDeviceAvailableQty } from './lib/availability.js'
 
 const DAY = 86400000
 
@@ -264,10 +265,8 @@ export function buildSeedData() {
     bookings.push(booking)
   })
 
-  devices.forEach(device => {
-    const borrowed = borrowedMap.get(device.id) || 0
-    device.available_qty = Math.max(0, device.total_qty - borrowed)
-  })
+  // 可借库存按“今天仍在借用中”的实时口径计算，未来预约不提前占用库存
+  devices.forEach(device => syncDeviceAvailableQty({ bookings }, device))
 
   bookings.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
 
@@ -785,7 +784,7 @@ export function buildSeedData() {
     ['allow_self_cancel', '1', '允许学生在待审核状态自行取消'],
     ['maintenance_block_booking', '1', '维护中设备禁止提交借用'],
     ['ai_review_enabled', '1', '启用 AI 审批建议'],
-    ['notification_email', '1', '启用业务邮件通知'],
+    ['notification_email', '0', '启用业务邮件通知（默认关闭，避免通知轰炸）'],
     ['max_renew_days', '30', '单次续借最长天数'],
     ['booking_advance_days', '30', '可提前预约的最大天数'],
     ['auto_overdue_reminder', '1', '到期前自动发送逾期提醒']
@@ -797,6 +796,9 @@ export function buildSeedData() {
     updated_by: '李管理',
     updated_at: isoAt(int(1, 20), 10)
   }))
+
+  // 状态调整完成后再统一校正库存，确保演示数据与实时口径一致
+  devices.forEach(device => syncDeviceAvailableQty({ bookings }, device))
 
   return {
     users,

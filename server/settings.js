@@ -9,8 +9,12 @@ export function getSetting(db, key, fallback = '') {
 }
 
 export function getNumberSetting(db, key, fallback) {
-  const value = Number(getSetting(db, key, fallback))
-  return Number.isFinite(value) && value !== 0 ? value : fallback
+  const raw = getSetting(db, key, undefined)
+  if (raw === undefined || String(raw).trim() === '') return fallback
+
+  const value = Number(raw)
+  // 0 是合法配置值，只有非数字才回落到默认值，避免管理员填写 0 被静默忽略
+  return Number.isFinite(value) ? value : fallback
 }
 
 export function getBoolSetting(db, key, fallback = true) {

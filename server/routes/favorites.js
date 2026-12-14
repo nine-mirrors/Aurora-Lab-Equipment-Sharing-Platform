@@ -1,13 +1,10 @@
 import { Router } from 'express'
 import { getDB, saveDB, nextId } from '../db.js'
 import { requireAuth } from '../auth.js'
+import { ok, fail } from '../http.js'
+import { deviceAvailableQty } from '../lib/availability.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 router.get('/favorites', requireAuth(), (req, res) => {
   const db = getDB()
@@ -20,7 +17,7 @@ router.get('/favorites', requireAuth(), (req, res) => {
       name: item.name,
       category: item.category,
       image: item.image || '',
-      available_qty: item.available_qty,
+      available_qty: deviceAvailableQty(db, item),
       total_qty: item.total_qty,
       is_active: item.is_active
     }))

@@ -4,13 +4,10 @@ import { requireAuth, publicUser } from '../auth.js'
 import { notify, audit } from '../notify.js'
 import { rewardOnTimeReturn, settleOverdueCredit } from '../credit.js'
 import { getBoolSetting } from '../settings.js'
+import { ok, fail } from '../http.js'
+import { checkAvailability } from '../lib/availability.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 const LIST_FILTERS = {
   pending: item => item.status === 'pending',
@@ -28,31 +25,14 @@ function generateCode() {
   return String(Math.floor(100000 + Math.random() * 900000))
 }
 
-function extensionConflictDate(db, booking, newEnd) {
-  const device = db.devices.find(item => item.id === booking.device_id)
-  if (!device) return null
-  const total = Number(device.total_qty) || 0
-  const cursor = new Date(`${booking.borrow_start}T00:00:00`)
-  const last = new Date(`${newEnd}T00:00:00`)
-
-  while (cursor <= last) {
-    const pad = num => String(num).padStart(2, '0')
-    const key = `${cursor.getFullYear()}-${pad(cursor.getMonth() + 1)}-${pad(cursor.getDate())}`
-    const reserved = db.bookings.filter(
-      item =>
-        item.id !== booking.id &&
-        item.device_id === booking.device_id &&
-        ['approved', 'returning'].includes(item.status) &&
-        item.borrow_start <= key &&
-        item.borrow_end >= key
-    ).length
-
-    if (reserved >= total) return key
-    cursor.setDate(cursor.getDate() + 1)
-  }
-
-  return null
-}
+router.get('/admin/bookings/counts', requireAuth(['admin']), (req, res) => {
+  const bookings = getDB().bookings
+  const counts = {}
+  Object.entries(LIST_FILTERS).forEach(([key, filter]) => {
+    counts[key] = bookings.filter(filter).length
+  })
+  ok(res, counts)
+})
 
 router.get('/admin/bookings/:type', requireAuth(['admin']), (req, res) => {
   const filter = LIST_FILTERS[req.params.type]
@@ -101,11 +81,17 @@ router.patch('/admin/bookings/:id/audit', requireAuth(['admin']), (req, res) => 
     ) {
       return fail(res, '该设备正在维护中，暂时不能通过新的借用申请')
     }
-    if (Number(device.available_qty) <= 0) {
-      return fail(res, '该设备已无可借库存，请先补充库存')
+    const conflictDate = checkAvailability(
+      db,
+      device,
+      booking.borrow_start,
+      booking.borrow_end,
+      booking.id
+    )
+    if (conflictDate) {
+      return fail(res, `${conflictDate} 该设备当天库存已被占满，无法通过申请`, 409)
     }
 
-    device.available_qty = Number(device.available_qty) - 1
     booking.status = 'approved'
     booking.approved_at = new Date().toISOString()
     booking.reason = ''
@@ -162,7 +148,10 @@ router.patch('/admin/bookings/:id/return-audit', requireAuth(['admin']), (req, r
   const { action, reason, code } = req.body || {}
 
   if (action === 'approve') {
-    if (booking.return_code && code && String(code) !== String(booking.return_code)) {
+    if (!String(code || '').trim()) {
+      return fail(res, '请输入归还码后再确认归还')
+    }
+    if (!booking.return_code || String(code).trim() !== String(booking.return_code)) {
       return fail(res, '归还码不正确，请核对后重试')
     }
 
@@ -174,14 +163,6 @@ router.patch('/admin/bookings/:id/return-audit', requireAuth(['admin']), (req, r
     booking.return_reject_reason = ''
 
     const reward = rewardOnTimeReturn(db, booking)
-
-    const device = db.devices.find(item => item.id === booking.device_id)
-    if (device) {
-      device.available_qty = Math.min(
-        Number(device.total_qty),
-        Number(device.available_qty) + 1
-      )
-    }
 
     notify(booking.user_id, {
       type: 'success',
@@ -240,9 +221,12 @@ router.patch('/admin/bookings/:id/extension', requireAuth(['admin']), (req, res)
     const newEnd = booking.requested_end
     if (!newEnd) return fail(res, '续借目标日期缺失')
 
-    const conflict = extensionConflictDate(db, booking, newEnd)
+    const device = db.devices.find(item => item.id === booking.device_id)
+    if (!device) return fail(res, '设备已被删除，无法通过续借', 404)
+
+    const conflict = checkAvailability(db, device, booking.borrow_start, newEnd, booking.id)
     if (conflict) {
-      return fail(res, `${conflict} 该设备后续时段已被预约，无法通过续借`)
+      return fail(res, `${conflict} 该设备后续时段已被预约，无法通过续借`, 409)
     }
 
     booking.borrow_end = newEnd
@@ -382,6 +366,14 @@ router.delete('/admin/users/:id', requireAuth(['admin']), (req, res) => {
       ['approved', 'returning'].includes(item.status)
   )
   if (active) return fail(res, '该用户还有未归还设备，无法注销')
+
+  audit(req, {
+    action: 'user.delete',
+    targetType: 'user',
+    targetId: target.id,
+    targetName: `${target.name}（${target.account}）`,
+    detail: '管理员注销用户，并清理其申请、通知、收藏与推送订阅'
+  })
 
   db.users = db.users.filter(item => item.id !== target.id)
   db.bookings = db.bookings.filter(item => item.user_id !== target.id)
