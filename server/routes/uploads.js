@@ -6,6 +6,7 @@ import { Router } from 'express'
 import multer from 'multer'
 import { requireAuth } from '../auth.js'
 import { isOssConfigured, uploadImage } from '../oss.js'
+import { ok, fail } from '../http.js'
 
 const router = Router()
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -23,9 +24,6 @@ const upload = multer({
     cb(null, true)
   }
 })
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
 
 function extOf(filename, mime) {
   const ext = path.extname(String(filename || '')).toLowerCase()
@@ -59,18 +57,18 @@ router.post('/uploads', requireAuth(), (req, res, next) => {
     if (error) {
       const message =
         error.code === 'LIMIT_FILE_SIZE' ? '图片不能超过 5MB' : error.message || '上传失败'
-      return res.json({ code: 400, message, data: null })
+      return fail(res, message, 400)
     }
     next()
   })
 }, async (req, res) => {
   if (!req.file) {
-    return res.json({ code: 400, message: '请选择要上传的图片', data: null })
+    return fail(res, '请选择要上传的图片', 400)
   }
 
   const realMime = sniffImage(req.file.buffer)
   if (!realMime) {
-    return res.json({ code: 400, message: '文件内容不是有效的图片', data: null })
+    return fail(res, '文件内容不是有效的图片', 400)
   }
 
   try {
@@ -97,11 +95,11 @@ router.post('/uploads', requireAuth(), (req, res, next) => {
 
     // 本地回退存储没有对象存储的生命周期策略，这里限制文件总数，避免磁盘被持续写满
     if (fs.readdirSync(UPLOAD_DIR).length >= MAX_UPLOAD_FILES) {
-      return res.json({
-        code: 400,
-        message: `本地图片已达 ${MAX_UPLOAD_FILES} 个上限，请联系管理员清理或配置 OSS`,
-        data: null
-      })
+      return fail(
+        res,
+        `本地图片已达 ${MAX_UPLOAD_FILES} 个上限，请联系管理员清理或配置 OSS`,
+        400
+      )
     }
 
     const filename = `${crypto.randomUUID()}${extOf(req.file.originalname, realMime)}`
@@ -120,7 +118,7 @@ router.post('/uploads', requireAuth(), (req, res, next) => {
     )
   } catch (error) {
     console.error('[upload error]', error)
-    res.json({ code: 500, message: `上传失败：${error.message}`, data: null })
+    fail(res, `上传失败：${error.message}`, 500)
   }
 })
 

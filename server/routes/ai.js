@@ -3,13 +3,9 @@ import { requireAuth } from '../auth.js'
 import { chat, getAiStatus, reviewBooking } from '../ai.js'
 import { getDB } from '../db.js'
 import { getBoolSetting } from '../settings.js'
+import { ok, fail } from '../http.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 router.get('/ai/status', requireAuth(), (req, res) => {
   ok(res, getAiStatus())
@@ -56,7 +52,7 @@ router.post('/ai/review', requireAuth(['admin']), async (req, res) => {
 
     ok(res, data)
   } catch (error) {
-    fail(res, error.message || '审批建议生成失败')
+    fail(res, error.message || '审批建议生成失败', 502)
   }
 })
 

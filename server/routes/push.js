@@ -8,13 +8,9 @@ import {
   saveSubscription,
   subscriptionCount
 } from '../push.js'
+import { ok, fail } from '../http.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 router.get('/push/public-key', requireAuth(), (req, res) => {
   ok(res, {

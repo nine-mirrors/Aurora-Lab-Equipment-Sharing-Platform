@@ -2,13 +2,9 @@ import { Router } from 'express'
 import { getDB, saveDB } from '../db.js'
 import { requireAuth } from '../auth.js'
 import { getNumberSetting } from '../settings.js'
+import { ok, fail } from '../http.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 // 公开借用规则（登录用户可读，用于前端日期选择器前置限制）
 router.get('/settings/public', requireAuth(), (req, res) => {

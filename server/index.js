@@ -14,6 +14,7 @@ import { settleOverdueCredit } from './credit.js'
 import { sendDueReminders } from './reminders.js'
 import { rateLimit } from './rate-limit.js'
 import { logApi, logException } from './logger.js'
+import { ok, fail } from './http.js'
 
 import authRoutes from './routes/auth.js'
 import deviceRoutes from './routes/devices.js'
@@ -92,7 +93,7 @@ app.use(express.json({ limit: '2mb' }))
 app.use('/uploads', express.static(path.join(__dirname, 'data', 'uploads')))
 
 app.get('/api/health', (req, res) => {
-  res.json({ code: 200, message: 'ok', data: { time: new Date().toISOString() } })
+  ok(res, { time: new Date().toISOString() }, 'ok')
 })
 
 // 接口日志：方法、路径、状态码、耗时与用户 ID
@@ -148,19 +149,19 @@ app.delete('/api/account', requireAuth(), (req, res) => {
   const db = getDB()
   const user = db.users.find(item => item.id === req.user.id)
 
-  if (!user) return res.status(404).json({ code: 404, message: '账号不存在' })
+  if (!user) return fail(res, '账号不存在', 404)
   if (user.role === 'admin') {
-    return res.json({ code: 400, message: '管理员账号不能注销', data: null })
+    return fail(res, '管理员账号不能注销', 400)
   }
   if (!verifyPassword(password || '', user.password)) {
-    return res.json({ code: 400, message: '密码不正确', data: null })
+    return fail(res, '密码不正确', 400)
   }
 
   const active = db.bookings.some(
     item => item.user_id === user.id && ['approved', 'returning'].includes(item.status)
   )
   if (active) {
-    return res.json({ code: 400, message: '你还有未归还的设备，暂时无法注销', data: null })
+    return fail(res, '你还有未归还的设备，暂时无法注销', 400)
   }
 
   db.users = db.users.filter(item => item.id !== user.id)
@@ -171,11 +172,11 @@ app.delete('/api/account', requireAuth(), (req, res) => {
   db.push_subscriptions = (db.push_subscriptions || []).filter(item => item.user_id !== user.id)
   saveDB()
 
-  res.json({ code: 200, message: '账号已注销', data: null })
+  ok(res, null, '账号已注销')
 })
 
 app.use('/api', (req, res) => {
-  res.status(404).json({ code: 404, message: '接口不存在' })
+  fail(res, '接口不存在', 404)
 })
 
 const distDir = path.join(__dirname, '..', 'dist')
@@ -193,7 +194,7 @@ app.use((err, req, res, next) => {
   console.error('[server error]', err)
   logException(err, { method: req.method, url: req.originalUrl, userId: req.user?.id ?? null })
   if (res.headersSent) return next(err)
-  res.status(500).json({ code: 500, message: '服务器内部错误' })
+  fail(res, '服务器内部错误', 500)
 })
 
 app.listen(PORT, () => {

@@ -1,13 +1,9 @@
 import { Router } from 'express'
 import { getDB, saveDB, nextId } from '../db.js'
 import { requireAuth } from '../auth.js'
+import { ok, fail } from '../http.js'
 
 const router = Router()
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 router.get('/categories', requireAuth(), (req, res) => {
   const db = getDB()

@@ -10,16 +10,12 @@ import {
   requireNotBlacklisted
 } from '../auth.js'
 import { isMailConfigured, sendVerificationCode } from '../mailer.js'
+import { ok, fail } from '../http.js'
 
 const router = Router()
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const CODE_TTL = 10 * 60 * 1000
 const RESEND_INTERVAL = 60 * 1000
-
-const ok = (res, data = null, message = '操作成功') =>
-  res.json({ code: 200, message, data })
-const fail = (res, message, code = 400) =>
-  res.json({ code, message, data: null })
 
 function mailEnabled() {
   return isMailConfigured() && String(process.env.MAIL_DISABLED || '') !== '1'

@@ -56,7 +56,7 @@ service.interceptors.response.use(
     }
 
     const body = res.data
-    // 后端业务错误统一为 HTTP 200 + body.code，这里转换成 reject，避免调用点漏判
+    // 兼容仍以 200 返回业务错误的旧接口，统一转换成 reject
     if (body && typeof body.code === 'number' && body.code >= 400) {
       const error = new Error(body.message || '请求失败')
       error.response = { data: body, status: body.code }
@@ -67,6 +67,15 @@ service.interceptors.response.use(
     return body
   },
   (error) => {
+    const body = error.response?.data
+    // 后端业务错误使用真实 HTTP 状态码，这里保留 message 与原始响应，便于调用点统一提示
+    if (body && typeof body.code === 'number') {
+      error.isBusinessError = true
+      if (!error.message || error.message === 'Request failed with status code ' + error.response.status) {
+        error.message = body.message || '请求失败'
+      }
+    }
+
     if (error.response?.status === 401) {
       try {
         const userStore = useUserStore()
