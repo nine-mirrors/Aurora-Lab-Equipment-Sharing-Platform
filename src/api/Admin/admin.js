@@ -1,6 +1,14 @@
 // 管理员申请管理和获取用户列表
 import request from '@/utils/request'
 
+// 获取各状态申请数量（用于标签与统计卡）
+export const getBookingCounts = () => {
+  return request({
+    url: '/api/admin/bookings/counts',
+    method: 'get'
+  })
+}
+
 // 获取待审核申请列表
 export const getPendingBookings = (params) => {
   return request({

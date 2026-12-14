@@ -99,9 +99,9 @@
 
 关键字段：`id`、`name`、`category`（按分类名称关联 `categories.name`）、`description`、`location`、`lab_id`（关联 `labs.id`）、`image`、`total_qty`、`available_qty`、`is_active`（1/0）、`maintenance_status`（`none` / `pending` / `repairing`）、`maintenance_reason`、`maintenance_started_at`、`created_at`、`updated_at`。
 
-学生评价接口还会写入 `rating_total`、`rating_count`、`rating`；列表/详情返回的 `rating` 与 `reviewCount` 由 `server/routes/devices.js` 依据已完成评价的借用记录实时聚合（四舍五入到 1 位小数）。
+设备评价以 `bookings.review_rating` 为唯一数据源；列表/详情返回的 `rating` 与 `reviewCount` 由 `server/routes/devices.js` 依据已完成的评价记录实时聚合（四舍五入到 1 位小数），设备表不再重复存储评分类字段。
 
-库存语义：`available_qty` 在审批通过时减 1、归还审核通过时加 1（不超过 `total_qty`）；`total_qty` 不允许小于当前借出数量。
+库存语义：`available_qty` 统一为“当前可借”，即 `total_qty` 减去今天仍在借用中的记录（`approved` / `returning` 且借用区间覆盖今天）；未来日期的预约只参与日期冲突判断，不会提前扣减当前库存。审批、归还通过时不再直接加减库存，读写两端统一使用 `server/lib/availability.js` 的口径。
 
 ### 3.3 bookings（借用申请）
 
@@ -337,10 +337,12 @@ npm run server      # 默认 http://localhost:3000
 - **限流为进程内内存**：重启清零，多实例不共享；反向代理后需设置 `TRUST_PROXY=1` 才能正确识别客户端 IP。
 - **演示密码保护**：生产环境默认拒绝 `123456` 演示账号启动，但设置 `ALLOW_DEMO_PASSWORD=1` 会绕过。
 - **无数据库事务**：跨集合写入（如审批扣库存 + 通知 + 审计）在同一进程内同步完成，但异常中断可能留下部分写入。
-- **配置项未全部生效**：`settings` 中除 `overdue_penalty` 外，其余键目前仅作展示；90 天借用上限、维护拦截等为硬编码。
-- **收藏无后端接口**：`favorites` 集合仅演示数据与注销清理，前端收藏保存在 localStorage/Pinia。
-- **公告只读**：没有公告创建/编辑/删除接口。
-- **院系与实验室无接口**：仅作为演示数据被设备引用。
+- **配置项已生效**：借用上限、续借上限、提前预约天数、维护拦截、邮件通知与自动提醒均从 `settings` 读取；数字设置在管理端有值域校验，越界会直接拒绝。
+- **收藏有后端接口**：`/api/favorites` 支持查询、新增与取消，前端 Pinia 与后端保持同步。
+- **公告 / 院系 / 实验室均有管理接口**：支持增删改查，删除院系或实验室前会检查关联数据。
+- **邮件默认关闭**：`notification_email` 默认 `0`；开启后同一批通知只合并发送一封，避免报修等广播逐人发信。
+- **错误响应统一**：业务错误同时返回真实 HTTP 状态码与 `body.code`，前端 `src/utils/request.js` 统一转换为 reject。
+- **日期冲突单一实现**：`server/lib/availability.js` 同时供申请、审批、续借、AI 建议与可用日历使用，并有规则测试覆盖。
 - **邮箱与 OSS 可选**：未配置 SMTP 时验证码输出到控制台；未配置 OSS 时图片落本地磁盘。
 - **Token 无刷新机制**：固定 7 天，登出/改密即失效，需要重新登录。
 
@@ -349,7 +351,7 @@ npm run server      # 默认 http://localhost:3000
 | 类型 | 位置 | 内容 |
 | --- | --- | --- |
 | 单元测试 | `tests/unit/date.test.mjs` | 6 个用例：日期格式化、空值占位、相对时间等 |
-| 规则测试 | `tests/rules/availability.test.mjs` | 4 个用例：首尾日冲突、单日占用、多库存、拒绝/取消不占库存 |
+| 规则测试 | `tests/rules/availability.test.mjs` | 6 个用例：首尾日冲突、单日占用、多库存、拒绝/取消不占库存、未来预约不占当前库存、今天在借才扣库存 |
 | 规则测试 | `tests/rules/credit.test.mjs` | 3 个用例：按天扣分不重复、低于 60 自动拉黑、归还与评价奖励 |
 | 规则测试 | `tests/rules/settings.test.mjs` | 3 个用例：字符串 / 数字 / 布尔设置的读取与默认值回落 |
 | 规则测试 | `tests/rules/reminders.test.mjs` | 2 个用例：到期前一天提醒去重、关闭设置后不提醒 |

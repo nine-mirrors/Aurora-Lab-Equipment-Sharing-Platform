@@ -18,7 +18,7 @@ const seedList = [
     id: 'notice-1',
     type: 'notice',
     title: '设备借用规则更新',
-    content: '自本周起，单次借用最长 14 天，逾期将影响信用分，请按时归还。',
+    content: '借用天数与逾期规则以管理员最新设置为准，请合理安排实验并按时归还。',
     time: Date.now() - 1000 * 60 * 60 * 6,
     read: false
   },

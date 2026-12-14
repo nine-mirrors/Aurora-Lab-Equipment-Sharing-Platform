@@ -29,13 +29,6 @@ export const getAnnouncements = () => {
   })
 }
 
-export const getCreditLogs = () => {
-  return request({
-    url: '/api/me/credit-logs',
-    method: 'get'
-  })
-}
-
 export const getAuditLogs = (params) => {
   return request({
     url: '/api/admin/audit-logs',

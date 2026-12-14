@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, MagicStick, Search } from '@element-plus/icons-vue'
 import { getReviewSuggestion } from '@/api/ai'
-import { auditBooking, auditExtension, getCancelledBookings, getExtensionPendingBookings, getPendingBookings, getRejectedBookings, getReturnedBookings, getReturningBookings, getReturnRejectedBookings, getUnreturnedBookings, returnAuditBooking } from '@/api/Admin/admin'
+import { auditBooking, auditExtension, getBookingCounts, getCancelledBookings, getExtensionPendingBookings, getPendingBookings, getRejectedBookings, getReturnedBookings, getReturningBookings, getReturnRejectedBookings, getUnreturnedBookings, returnAuditBooking } from '@/api/Admin/admin'
 import StatusPill from '@/components/common/StatusPill.vue'
 import AppSkeleton from '@/components/common/AppSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -20,16 +20,19 @@ const keyword = ref('')
 const page = ref(1)
 const pageSize = 10
 
-const lists = ref({
-  pending: [],
-  'extension-pending': [],
-  unreturned: [],
-  returning: [],
-  returned: [],
-  rejected: [],
-  cancelled: [],
-  'return-rejected': []
-})
+const rows = ref([])
+const counts = ref({})
+
+const TAB_LOADERS = {
+  pending: getPendingBookings,
+  'extension-pending': getExtensionPendingBookings,
+  unreturned: getUnreturnedBookings,
+  returning: getReturningBookings,
+  returned: getReturnedBookings,
+  rejected: getRejectedBookings,
+  cancelled: getCancelledBookings,
+  'return-rejected': getReturnRejectedBookings
+}
 
 const tabs = [
   { key: 'pending', label: '待审核' },
@@ -70,27 +73,11 @@ const rejectRow = ref(null)
 const returnRejectVisible = ref(false)
 const returnRejectRow = ref(null)
 
-const currentList = computed(() => lists.value[activeTab.value] || [])
-
-const filtered = computed(() => {
-  const kw = keyword.value.trim()
-  if (!kw) return currentList.value
-
-  return currentList.value.filter(
-    item =>
-      (item.device_name || '').includes(kw) ||
-      (item.user_name || '').includes(kw) ||
-      (item.category || '').includes(kw)
-  )
-})
-
-const paged = computed(() => {
-  const start = (page.value - 1) * pageSize
-  return filtered.value.slice(start, start + pageSize)
-})
+const total = computed(() => Number(counts.value[activeTab.value] || 0))
+const paged = computed(() => rows.value)
 
 function tabCount(key) {
-  return (lists.value[key] || []).length
+  return Number(counts.value[key] || 0)
 }
 
 function switchTab(key) {
@@ -98,6 +85,7 @@ function switchTab(key) {
   page.value = 1
   keyword.value = ''
   selection.value = []
+  loadTab()
 }
 
 function openDetail(row) {
@@ -133,44 +121,35 @@ function openReview(row) {
   generateReview(row)
 }
 
-async function loadAll() {
+async function loadCounts() {
+  try {
+    const res = await getBookingCounts()
+    counts.value = res.data || {}
+  } catch {
+    // 统计失败不阻断列表展示
+  }
+}
+
+async function loadTab() {
   loading.value = true
   try {
-    const [
-      pending,
-      extensionPending,
-      unreturned,
-      returning,
-      returned,
-      rejected,
-      cancelled,
-      returnRejected
-    ] = await Promise.all([
-      getPendingBookings({ page: 1, pageSize: 500 }),
-      getExtensionPendingBookings({ page: 1, pageSize: 500 }),
-      getUnreturnedBookings({ page: 1, pageSize: 500 }),
-      getReturningBookings({ page: 1, pageSize: 500 }),
-      getReturnedBookings({ page: 1, pageSize: 500 }),
-      getRejectedBookings({ page: 1, pageSize: 500 }),
-      getCancelledBookings({ page: 1, pageSize: 500 }),
-      getReturnRejectedBookings({ page: 1, pageSize: 500 })
-    ])
-
-    lists.value = {
-      pending: pending.data?.list || [],
-      'extension-pending': extensionPending.data?.list || [],
-      unreturned: unreturned.data?.list || [],
-      returning: returning.data?.list || [],
-      returned: returned.data?.list || [],
-      rejected: rejected.data?.list || [],
-      cancelled: cancelled.data?.list || [],
-      'return-rejected': returnRejected.data?.list || []
-    }
+    const loader = TAB_LOADERS[activeTab.value]
+    const res = await loader({
+      page: page.value,
+      pageSize,
+      keyword: keyword.value.trim()
+    })
+    rows.value = res.data?.list || []
   } catch {
     ElMessage.error('申请列表加载失败')
+    rows.value = []
   } finally {
     loading.value = false
   }
+}
+
+async function refresh() {
+  await Promise.all([loadCounts(), loadTab()])
 }
 
 async function approve(row) {
@@ -193,7 +172,7 @@ async function approve(row) {
     }
     ElMessage.success('已通过该申请')
     detailVisible.value = false
-    await loadAll()
+    await refresh()
   } catch (error) {
     ElMessage.error(error?.response?.data?.message || '审批失败')
   } finally {
@@ -223,7 +202,7 @@ async function batchApprove() {
     }
     ElMessage.success(`已通过 ${success} 条申请`)
     selection.value = []
-    await loadAll()
+    await refresh()
   } catch {
     ElMessage.error('部分申请审批失败，请刷新后重试')
   } finally {
@@ -256,7 +235,7 @@ async function approveExtension(row) {
     }
     ElMessage.success('续借申请已通过')
     detailVisible.value = false
-    await loadAll()
+    await refresh()
   } catch (error) {
     ElMessage.error(error?.response?.data?.message || '续借审核失败')
   } finally {
@@ -291,7 +270,7 @@ async function rejectExtension(row) {
     }
     ElMessage.success('已拒绝续借申请')
     detailVisible.value = false
-    await loadAll()
+    await refresh()
   } catch (error) {
     ElMessage.error(error?.response?.data?.message || '操作失败')
   } finally {
@@ -303,12 +282,13 @@ async function confirmReturn(row) {
   let code
   try {
     const result = await ElMessageBox.prompt(
-      `确认「${row.user_name}」已归还「${row.device_name}」？归还码：${row.return_code || '—'}（可留空，输入则进行核验）`,
+      `确认「${row.user_name}」已归还「${row.device_name}」？请向学生核对归还码：${row.return_code || '—'}`,
       '归还审核',
       {
         confirmButtonText: '确认归还',
         cancelButtonText: '取消',
-        inputPlaceholder: '输入归还码进行核验（可留空）'
+        inputPlaceholder: '输入学生出示的归还码',
+        inputValidator: value => Boolean(String(value || '').trim()) || '请输入归还码'
       }
     )
     code = String(result.value || '').trim()
@@ -328,7 +308,7 @@ async function confirmReturn(row) {
     }
     ElMessage.success('归还审核通过，库存已回补')
     detailVisible.value = false
-    await loadAll()
+    await refresh()
   } catch (error) {
     ElMessage.error(error?.response?.data?.message || '归还审核失败')
   } finally {
@@ -345,7 +325,7 @@ function handleReviewed() {
   detailVisible.value = false
   rejectVisible.value = false
   returnRejectVisible.value = false
-  return loadAll()
+  return refresh()
 }
 
 function handleSelectionChange(rows) {
@@ -358,15 +338,21 @@ function handleCellClick(row, column) {
 }
 
 async function handleExport() {
-  if (!filtered.value.length) {
-    ElMessage.warning('当前分类下没有可导出的数据')
-    return
-  }
-
   exporting.value = true
   try {
+    const res = await TAB_LOADERS[activeTab.value]({
+      page: 1,
+      pageSize: 2000,
+      keyword: keyword.value.trim()
+    })
+    const list = res.data?.list || []
+    if (!list.length) {
+      ElMessage.warning('当前分类下没有可导出的数据')
+      return
+    }
+
     const header = ['申请编号', '设备', '分类', '申请人', '借用开始', '借用结束', '申请时间', '状态', '取件码', '归还码', '用途']
-    const rows = filtered.value.map(item => [
+    const rowsToExport = list.map(item => [
       item.id,
       item.device_name,
       item.category,
@@ -383,9 +369,11 @@ async function handleExport() {
     downloadCsv(
       `申请记录_${activeTab.value}_${new Date().toISOString().slice(0, 10)}.csv`,
       header,
-      rows
+      rowsToExport
     )
-    ElMessage.success(`已导出 ${rows.length} 条记录`)
+    ElMessage.success(`已导出 ${rowsToExport.length} 条记录`)
+  } catch {
+    ElMessage.error('导出失败，请稍后重试')
   } finally {
     exporting.value = false
   }
@@ -393,14 +381,15 @@ async function handleExport() {
 
 function handleSearch() {
   page.value = 1
+  loadTab()
 }
 
-onMounted(loadAll)
+onMounted(refresh)
 </script>
 
 <template>
   <div class="page-shell">
-    <ApplyStatsGrid :lists="lists" :active-tab="activeTab" @select="switchTab" />
+    <ApplyStatsGrid :counts="counts" :active-tab="activeTab" @select="switchTab" />
 
     <div class="card card-pad">
       <div class="toolbar">
@@ -554,12 +543,13 @@ onMounted(loadAll)
         </el-table>
 
         <el-pagination
-          v-if="filtered.length > pageSize"
+          v-if="total > pageSize"
           v-model:current-page="page"
           background
           layout="prev, pager, next"
           :page-size="pageSize"
-          :total="filtered.length"
+          :total="total"
+          @current-change="loadTab"
         />
       </template>
 

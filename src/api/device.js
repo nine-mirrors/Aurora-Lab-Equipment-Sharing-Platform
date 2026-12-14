@@ -9,13 +9,6 @@ export const getDeviceList = (params) => {
   })
 }
 
-export const getDeviceDetail = (id) => {
-  return request({
-    url: `/api/devices/${id}`,
-    method: 'get'
-  })
-}
-
 // 某设备指定月份的可用日历
 export const getDeviceAvailability = (id, month) => {
   return request({

@@ -12,6 +12,7 @@ import { useUiStore } from '@/stores/Ui'
 import { getCategoryStats, getOverview, getTrend, getUtilization } from '@/api/stats'
 import { getMyBookings } from '@/api/student/bookings'
 import { getDeviceList } from '@/api/device'
+import { getAnnouncements } from '@/api/workspace'
 import { formatShortDate as formatDate } from '@/utils/date'
 import { ArrowRight, Bell, Box, Clock, Document, TrendCharts } from '@element-plus/icons-vue'
 
@@ -26,6 +27,21 @@ const categories = ref([])
 const utilization = ref([])
 const myBookings = ref([])
 const recommended = ref([])
+const notices = ref([])
+
+const LEVEL_TAGS = { important: '重要', warning: '提醒', info: '公告' }
+
+function toNotice(item) {
+  const published = new Date(item.published_at || Date.now())
+  return {
+    id: item.id,
+    day: String(published.getDate()).padStart(2, '0'),
+    month: `${published.getMonth() + 1}月`,
+    tag: LEVEL_TAGS[item.level] || '公告',
+    title: item.title,
+    text: item.content
+  }
+}
 
 const displayName = computed(
   () => userStore.userInfo?.name || userStore.userInfo?.account || '同学'
@@ -52,33 +68,6 @@ const ringDeg = computed(() => Math.min(360, (rate.value / 100) * 360))
 
 const sparkApplications = computed(() => trend.value.slice(-10).map(item => item.applications))
 const sparkApprovals = computed(() => trend.value.slice(-10).map(item => item.approvals))
-
-const notices = [
-  {
-    id: 1,
-    day: '23',
-    month: '10月',
-    tag: '规则',
-    title: '设备借用周期调整',
-    text: '单次借用最长 14 天，逾期将影响个人信用分。'
-  },
-  {
-    id: 2,
-    day: '21',
-    month: '10月',
-    tag: '通知',
-    title: 'A 栋实验室周末开放时间',
-    text: '周末开放时间调整为 09:00 - 17:30，请合理安排实验。'
-  },
-  {
-    id: 3,
-    day: '18',
-    month: '10月',
-    tag: '上新',
-    title: '新增 6 台国产示波器',
-    text: '电子测量分类新增设备，现已开放预约。'
-  }
-]
 
 const trendOption = computed(() => ({
   tooltip: {
@@ -278,14 +267,15 @@ function openDevice(keyword) {
 async function loadData() {
   loading.value = true
   try {
-    const [overviewRes, trendRes, categoryRes, utilizationRes, myRes, recommendRes] =
+    const [overviewRes, trendRes, categoryRes, utilizationRes, myRes, recommendRes, announcementRes] =
       await Promise.all([
         getOverview(),
         getTrend(30),
         getCategoryStats(),
         getUtilization(),
         getMyBookings({ page: 1, pageSize: 5 }),
-        getDeviceList({ available: 1, is_active: 1, page: 1, pageSize: 3 })
+        getDeviceList({ available: 1, is_active: 1, page: 1, pageSize: 3 }),
+        getAnnouncements().catch(() => ({ data: { list: [] } }))
       ])
 
     overview.value = overviewRes.data || {}
@@ -294,6 +284,7 @@ async function loadData() {
     utilization.value = utilizationRes.data || []
     myBookings.value = myRes.data?.list || []
     recommended.value = recommendRes.data?.list || []
+    notices.value = (announcementRes.data?.list || []).slice(0, 3).map(toNotice)
   } catch (error) {
     console.error('看板数据加载失败', error)
   } finally {
@@ -497,7 +488,13 @@ onMounted(loadData)
           </button>
         </div>
 
-        <div class="notice-list">
+        <EmptyState
+          v-if="!loading && !notices.length"
+          compact
+          title="暂无公告"
+          description="管理员发布公告后会显示在这里"
+        />
+        <div v-else class="notice-list">
           <article v-for="item in notices" :key="item.id" class="notice-item">
             <div class="notice-date">
               <b>{{ item.day }}</b>

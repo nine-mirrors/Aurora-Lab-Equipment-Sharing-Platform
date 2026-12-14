@@ -22,7 +22,6 @@ const favoriteStore = useFavoriteStore()
 const route = useRoute()
 
 const showBoot = ref(true)
-let bootTimer = null
 
 const showAi = computed(
   () =>
@@ -74,10 +73,13 @@ function handleKeydown(event) {
 
 onMounted(() => {
   ui.applyTheme()
-  bootTimer = setTimeout(() => {
-    showBoot.value = false
-    ui.finishBoot()
-  }, 1700)
+  // 启动遮罩只覆盖第一帧渲染，不再强制等待固定时长
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      showBoot.value = false
+      ui.finishBoot()
+    })
+  })
   window.addEventListener('keydown', handleKeydown)
 
   if (userStore.token) {
@@ -94,7 +96,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  clearTimeout(bootTimer)
   window.removeEventListener('keydown', handleKeydown)
 })
 </script>

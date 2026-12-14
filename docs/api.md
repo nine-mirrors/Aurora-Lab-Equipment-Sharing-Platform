@@ -17,15 +17,15 @@
 ### 1.2 响应约定
 
 - 成功：HTTP 200，响应体 `{ "code": 200, "message": "...", "data": ... }`。
-- 业务失败：多数为 **HTTP 200**，响应体 `{ "code": 400 | 403 | 404 | 409, "message": "...", "data": null }`。
+- 业务失败：**HTTP 状态码与 `body.code` 一致**，响应体 `{ "code": 400 | 403 | 404 | 409 | 500, "message": "...", "data": null }`。
 - 鉴权失败：`requireAuth` / `requireNotBlacklisted` 返回**真实 HTTP 401 / 403**，响应体 `code` 与状态码一致。
 - 限流：**真实 HTTP 429**，响应体 `{code:429}`，并带 `Retry-After` 响应头。
 - 未知 `/api` 路径：**真实 HTTP 404**，`{code:404, message:'接口不存在'}`。
 - 未捕获异常：**真实 HTTP 500**，`{code:500, message:'服务器内部错误'}`。
 
-> 下文表格中的“400 / 403 / 404 / 409”默认指 HTTP 200 + 响应体 `code`；只有明确写“真实 401/403/429/500”时才是 HTTP 状态码。
+> 下文表格中的“400 / 403 / 404 / 409”均指真实 HTTP 状态码，响应体 `code` 与之一致。
 
-前端 `src/utils/request.js` 的响应拦截器已将 `body.code >= 400` 统一转为 Promise reject；遇到真实 401 会清空本地 Token 并跳转登录页。
+前端 `src/utils/request.js` 的响应拦截器会把非 2xx 业务错误统一转为 Promise reject，并保留 `error.response.data.message`；遇到真实 401 会清空本地 Token 并跳转登录页。
 
 ### 1.3 分页与日期
 
@@ -120,19 +120,19 @@
 | GET | `/api/bookings/:id` | 登录 | 申请详情 | 路径 `id` | `data`：申请完整记录 | 404 不存在；403 无权查看（非本人且非管理员，响应体）；真实 401 |
 | PATCH | `/api/bookings/:id/cancel` | 登录 | 取消待审核申请 | 路径 `id` | `data`：`status: cancelled`，含 `cancelled_at` | 404 不存在；403 非本人（响应体）；400 非待审核状态 / 管理员关闭了 `allow_self_cancel`；真实 401 |
 | PATCH | `/api/bookings/:id/extend` | 登录 | 申请续借 | `new_end`、`reason` | `data`：`extension_status: pending`，含 `requested_end` | 403 黑名单 / 非本人（响应体）；404 不存在；400 非在借 / 已有待审续借 / 已逾期 / 日期非法或不晚于当前结束日 / 单次续借超过 `max_renew_days` / 总时长超过 `max_borrow_days`；409 后续时段约满；真实 401 |
-| PATCH | `/api/bookings/:id/pickup` | 登录 | 凭取件码确认取件 | `code` | `data`：含 `picked_up_at`；已取件时直接成功 | 404 不存在；403 非本人（响应体）；400 非在借状态 / 取件码错误；真实 401 |
+| PATCH | `/api/bookings/:id/pickup` | 登录 | 凭取件码确认取件 | `code`（必填） | `data`：含 `picked_up_at`；已取件时直接成功 | 404 不存在；403 非本人（响应体）；400 非在借状态 / 取件码错误 / 取件码缺失；409 尚未生成取件码；真实 401 |
 | PATCH | `/api/bookings/:id/return` | 登录 | 提交归还申请 | 无 | `data`：`status: returning`，含 `return_code`、`return_requested_at` | 404 不存在；403 非本人（响应体）；400 非在借状态；真实 401 |
 | POST | `/api/bookings/:id/review` | 登录 | 评价已归还设备 | `rating`（1–5 整数）、`comment`（≤300 字） | `data`：含 `review_rating`、`review_comment`、`reviewed_at` | 404 不存在；403 非本人（响应体）；400 未归还 / 已评价 / 评分不在 1–5；真实 401 |
 
 补充：
 
-- 借用创建规则：设备必须存在、已上架、`available_qty > 0`；`maintenance_block_booking=1` 时 `repairing` 设备不可申请；日期必须为 `YYYY-MM-DD`，`borrow_start >= 今天` 且不超过 `booking_advance_days`，`borrow_end >= borrow_start`，总时长 ≤ `max_borrow_days`；用户进行中的申请数必须小于 `max_active_bookings`；`agreement === false` 会被拒绝。
+- 借用创建规则：设备必须存在、已上架；`maintenance_block_booking=1` 时 `repairing` 设备不可申请；日期必须为 `YYYY-MM-DD`，`borrow_start >= 今天` 且不超过 `booking_advance_days`，`borrow_end >= borrow_start`，总时长 ≤ `max_borrow_days`；用户进行中的申请数必须小于 `max_active_bookings`；`agreement === false` 会被拒绝。库存是否足够只看借用区间逐日冲突，未来预约不会提前扣减当前库存。
 - 同一用户对同一设备只允许一条 `pending` / `approved` / `returning` 记录。
 - 续借单次延长不超过 `max_renew_days`，延长后的总时长仍受 `max_borrow_days` 限制。
 - 逐日库存校验：任一天 `approved + returning` 数量达到 `total_qty` 即冲突，返回冲突日期。
-- 取件不改变 `status`，只写 `picked_up_at`；若 `pickup_code` 已存在则必须匹配。
+- 取件不改变 `status`，只写 `picked_up_at`；`pickup_code` 必须存在且与请求 `code` 完全一致。
 - 提交归还时若还没有 `return_code` 则生成 6 位码。
-- 评价成功后信用 +1，并累加设备的 `rating_total`、`rating_count`，重算 `rating`。
+- 评价成功后信用 +1；评价数据只写入 `bookings.review_rating` / `review_comment`，设备的 `rating` 与 `reviewCount` 由接口实时聚合。
 
 ## 6. 管理端模块（23 个）
 
@@ -140,10 +140,11 @@
 
 | 方法 | 路径 | 权限 | 用途 | 关键参数 | 成功返回 | 常见错误 |
 | --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/admin/bookings/counts` | 管理员 | 各状态申请数量 | 无 | `data`：`{ pending, unreturned, returning, ... }` | 真实 401/403 |
 | GET | `/api/admin/bookings/:type` | 管理员 | 分类型申请列表 | `type` 见下；`keyword`、`page`、`pageSize`（默认 10，最大 2000） | `data.list`、`data.total`（按创建时间倒序） | 404 未知列表类型（响应体）；真实 401/403 |
-| PATCH | `/api/admin/bookings/:id/audit` | 管理员 | 审批借用申请 | `action`：`approve` / `reject`；`reason` 用于拒绝 | `data`：更新后的申请；通过时含 `pickup_code` | 404 申请不存在；400 非待审核 / 设备不存在 / 已下架 / 维护中 / 无库存 / 未知动作；真实 401/403 |
-| PATCH | `/api/admin/bookings/:id/return-audit` | 管理员 | 归还核验 | `action`：`approve` / `reject`；`reason`；`code` 可选 | `data`：更新后的申请 | 404 不存在；400 非归还审核状态 / 归还码错误 / 未知动作；真实 401/403 |
-| PATCH | `/api/admin/bookings/:id/extension` | 管理员 | 续借审核 | `action`：`approve` / `reject`；`reason` | `data`：更新后的申请 | 404 不存在；400 非待审续借 / 目标日期缺失 / 时段冲突 / 未知动作；真实 401/403 |
+| PATCH | `/api/admin/bookings/:id/audit` | 管理员 | 审批借用申请 | `action`：`approve` / `reject`；`reason` 用于拒绝 | `data`：更新后的申请；通过时含 `pickup_code` | 404 申请不存在；400 非待审核 / 设备不存在 / 已下架 / 维护中 / 未知动作；409 借用区间已约满；真实 401/403 |
+| PATCH | `/api/admin/bookings/:id/return-audit` | 管理员 | 归还核验 | `action`：`approve` / `reject`；`reason`；`code`（approve 时必填） | `data`：更新后的申请 | 404 不存在；400 非归还审核状态 / 未填归还码 / 归还码错误 / 未知动作；真实 401/403 |
+| PATCH | `/api/admin/bookings/:id/extension` | 管理员 | 续借审核 | `action`：`approve` / `reject`；`reason` | `data`：更新后的申请 | 404 不存在；400 非待审续借 / 目标日期缺失 / 未知动作；409 时段冲突；真实 401/403 |
 
 `type` 取值：
 
@@ -213,7 +214,9 @@
 | PUT | `/api/admin/labs/:id` | 管理员 | 编辑实验室 | 路径 `id`；字段均可选 | `data`：更新后的实验室 | 404 实验室不存在；409 名称重复；真实 401/403 |
 | DELETE | `/api/admin/labs/:id` | 管理员 | 删除实验室 | 路径 `id` | `data: null` | 404 实验室不存在；409 实验室仍有关联设备；真实 401/403 |
 | GET | `/api/admin/settings` | 管理员 | 系统设置列表 | 无 | `data.list`（`key`、`value`、`label`、`updated_by`、`updated_at`）、`data.total` | 真实 401/403 |
-| PUT | `/api/admin/settings/:key` | 管理员 | 更新系统设置 | 路径 `key`；`value` | `data`：更新后的设置 | 404 设置项不存在；400 缺少值 / 布尔或数字格式不正确；真实 401/403 |
+| PUT | `/api/admin/settings/:key` | 管理员 | 更新系统设置 | 路径 `key`；`value` | `data`：更新后的设置 | 404 设置项不存在；400 缺少值 / 布尔或数字格式不正确 / 数字越界；真实 401/403 |
+
+数字设置值域：`max_borrow_days` 1–365、`max_active_bookings` 1–20、`overdue_penalty` -100–0、`max_renew_days` 1–90、`booking_advance_days` 1–365；只接受整数，`0` 不再被静默回落到默认值。
 
 补充：
 
